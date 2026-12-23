@@ -42,6 +42,23 @@ describe("renderForkCastHtml", () => {
       '<script type="application/json">{"note":"<\\/script><b>x</b>"}</script>',
     );
   });
+
+  it("emits allow-export-submission, prefetch, and <noscript> SEO summary for inline casts", () => {
+    const castJson = JSON.stringify({
+      meta: { title: "Log <Triage>" },
+      checkpoints: [{ command: "grep ERROR app.log" }, { command: "wc -l" }],
+    });
+    const html = renderForkCastHtml(
+      'forkcast prefetch="viewport" allow-export-submission',
+      castJson,
+    );
+    expect(html).toContain('prefetch="viewport"');
+    expect(html).toContain('allow-export-submission="true"');
+    expect(html).toContain("<noscript>");
+    expect(html).toContain("<strong>Log &lt;Triage&gt;</strong>");
+    expect(html).toContain("$ grep ERROR app.log");
+    expect(html).toContain("$ wc -l");
+  });
 });
 
 describe("forkcastMarkdownPlugin", () => {

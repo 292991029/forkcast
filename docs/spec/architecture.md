@@ -103,11 +103,14 @@ stateDiagram-v2
 - **Zero Upfront WASM**: `forkcast-player.js` MUST load `@everruns/bashkit-wasm` only via dynamic `import()`. It MUST NOT contain static references to `bashkit_wasm_bg.wasm`.
 - **Relative Asset Resolution**: Lazy chunks MUST resolve `.wasm` assets relative to `import.meta.url` (never hardcoded root-absolute `"/assets/..."` URLs), enabling GitHub Pages subpaths and cross-origin embedding.
 - **Shadow DOM Isolation**: All terminal and control-bar styles (`xterm.css` + `PLAYER_STYLES`) live inside the component's open ShadowRoot. Theme customization uses `--fc-*` CSS custom properties and the `theme` attribute (`tokyo-night`, `catppuccin`, `dracula`).
-- **Prefetch Triggers**: Hover (`pointerenter`) and keyboard `focus` on Take Over buttons invoke `adapter.prefetch?.()` to warm the WASM download ahead of click.
+- **Prefetch Triggers**: Hover (`pointerenter`) and keyboard `focus` on Take Over buttons invoke `adapter.prefetch?.()` to warm the WASM download ahead of click. Authors may opt into viewport prefetch via `prefetch="viewport"` (uses `IntersectionObserver` + `requestIdleCallback`; disabled by default to preserve zero upfront WASM fetches).
+- **Worker Fallback Notice**: Adapters may implement `isUsingFallback?(): boolean`. When true during `LIVE_TAKEOVER`, the live banner appends ` · main-thread fallback`.
 - **Poster Frame**: `poster="auto"` (default) synchronously renders the first checkpoint (or up to 2s) in `IDLE` mode without initializing WASM; clicking Play rewinds to `0:00`.
 - **Deep-Link & Display Attributes**:
   - `start-at="<sec>"`: opens directly at the specified timestamp with the poster overlay hidden.
   - `auto-takeover="true"`: immediately enters `LIVE_TAKEOVER` once loaded.
   - `hide-suggestions`: suppresses the built-in `meta.suggestions` command chip bar.
+  - `prefetch="viewport"`: warms WASM on idle after entering the viewport.
 - **Custom Events**: `forkcast-share` (cancelable, composed) fires when clicking the share button with `{ detail: { timeSec, takeover } }`. If not prevented, `<fork-cast>` copies a `?t=...` URL to the clipboard.
-- **Workspace File Drawer & Responsive Fit**: Displays `/workspace` files with diff badges (`+` / `~` / `-`), refreshing on checkpoint/live changes with sequence-number race protection. During `LIVE_TAKEOVER`, `@xterm/addon-fit` + `ResizeObserver` adapt terminal dimensions (clamped to `>= 40×12`) and restore `cast.meta.cols × cast.meta.rows` on return to replay.
+- **Workspace File Drawer & Responsive Fit**: Displays `/workspace` files with diff badges (`+` / `~` / `-`) and a built-in bounded LCS **Diff / Raw** toggle for changed text files, refreshing on checkpoint/live changes with sequence-number race protection. During `LIVE_TAKEOVER`, `@xterm/addon-fit` + `ResizeObserver` adapt terminal dimensions (clamped to `>= 40×12`) and restore `cast.meta.cols × cast.meta.rows` on return to replay.
+- **URL-Hash Sharing & Secret Scanning (`@forkcast/core`)**: `encodeCastToHash()` / `decodeCastFromHash()` provide zero-backend `#cast=...` sharing (`z1.` `deflate-raw` with `10 MiB` decompression cap, plus `r1.` raw fallback). `scanCastForSecrets()` checks recordings for common credentials/keys with redacted previews before export or sharing.

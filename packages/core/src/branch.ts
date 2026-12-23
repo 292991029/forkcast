@@ -18,6 +18,9 @@ export interface WorkspaceCapture {
  * display stream, never keyboard input or shell commands synthesized from it.
  */
 export class BranchRecorder {
+  private readonly id =
+    globalThis.crypto?.randomUUID?.() ??
+    `branch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   private readonly recorder: CastRecorder;
   private readonly origin: BranchOrigin;
   private readonly createdAt = new Date().toISOString();
@@ -38,6 +41,7 @@ export class BranchRecorder {
     const { state, checkpoint } = reconstructStateAt(parent, at);
     this.env = state.env;
     this.origin = {
+      ...(parent.meta.id ? { parentId: parent.meta.id } : {}),
       parentTitle: parent.meta.title,
       parentCreatedAt: parent.meta.createdAt,
       parentTimeSec: at,
@@ -81,6 +85,7 @@ export class BranchRecorder {
 
   private snapshot(): ForkCastFile {
     const cast = this.recorder.finalize();
+    cast.meta.id = this.id;
     cast.meta.branch = { ...this.origin };
     cast.meta.createdAt = this.createdAt;
     return cast;

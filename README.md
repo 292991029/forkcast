@@ -11,17 +11,18 @@ English · [简体中文](./README.zh-CN.md)
 
 - **Instant passive playback + Poster frame:** Renders a crisp preview frame immediately via `poster="auto"` without fetching WASM upfront.
 - **One-click Take Over (Full WASM PTY):** Clicking **⚡ Take Over** (or pressing `T`) lazy-loads `@everruns/bashkit-wasm`, folds `initialState` + checkpoint `fsDiff`s (including empty dirs), and opens a **native in-browser Bash PTY** via `Terminal` — complete with full-screen `vi`, `less`, `more`, tab completion, and `jq`, `awk`, `sed`, `grep`, `find`, `sort`, `uniq`. Includes hover prefetch, `maxMemory` cap (64 MB), and race-safe cancellation.
-- **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON (`poster="auto"|"none"|<sec>`, `start-at="<sec>"`, `auto-takeover="true"`, keyboard shortcuts `Space` / `←` / `→` / `T`, collapsible **📁 Files** drawer synced to timeline diff badges `+`/`~`/`-`, and one-click **🔗** frame deep-link copy).
+- **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON (`poster="auto"|"none"|<sec>`, `start-at="<sec>"`, `auto-takeover="true"`, `allow-export-submission="true"`, keyboard shortcuts `Space` / `←` / `→` / `T`, selection-aware `Ctrl+C`/`Cmd+C` copy, narrow-screen auto font scaling, collapsible **📁 Files** drawer synced to timeline diff badges `+`/`~`/`-`, and one-click **🔗** frame deep-link copy). Multiple embeds on one page share a single default Worker adapter.
+- **Cross-Origin & Runtime Hardening:** Cross-origin CDN scripts automatically bootstrap `bashkit-worker.js` via a module `Blob` shim (no silent main-thread downgrade), `.wasm` downloads report streaming progress (MB / %), missing common CLI tools (`python3`, `git`, `node`, `curl`, …) show a concise non-intrusive sandbox hint without altering exit codes, and CSP / `file://` / CORS failures display actionable diagnostics.
 - **Optional Challenge Mode (`meta.challenge`):** Add `{ goal, verify, hint? }` to any `.fcast` file to display a compact **`✓ Check Solution`** strip that verifies the reader's live `/workspace` in an isolated check instance without disturbing their PTY or `vi` screen.
 - **CI Docs-as-Tests CLI & `asciinema` Import:**
-  - `npx forkcast build spec.json -o demo.fcast.json --check` validates command exit codes in CI and regenerates up-to-date casts.
-  - `npx forkcast validate demo.fcast.json` verifies `.fcast` v1 schema integrity.
-  - `npx forkcast import-cast session.cast -o demo.fcast.json` upgrades existing `asciinema` v2 recordings into take-over-ready casts.
+  - `npx forkcast build spec.json -o demo.fcast.json --check [--redact] [--fail-on-secrets]` validates command exit codes in CI, scans/redacts secrets, and regenerates up-to-date casts.
+  - `npx forkcast validate demo.fcast.json [--fail-on-secrets]` verifies `.fcast` v1 schema integrity and warns on possible secrets.
+  - `npx forkcast import-cast session.cast -o demo.fcast.json [--redact] [--fail-on-secrets]` upgrades existing `asciinema` v2 recordings into take-over-ready casts.
 - **Authoring Studio (`apps/studio`):**
   - **Showcase** with 3 flagship pre-generated demos (`jq` API Log Triage, `sed/awk` Messy CSV Cleanup, Bash Script Bug Hunt with one-click `vi /workspace/scan.sh` PTY demo!).
-  - **Live Recorder** (plus **Import `.cast`** button to attach `/workspace` files to existing asciinema v2 recordings).
-  - **Script-to-Cast** for synthesizing deterministic, typo-free `.fcast` files from initial files and a list of commands.
-  - **Export Panel** with `.fcast.json` download, external/inline embed snippets, and raw diff inspector.
+  - **Live Recorder** (per-Enter checkpoints in **Full PTY** mode, drag & drop / multi-file / folder upload into `/workspace`, **Open `.fcast`** to re-edit existing recordings, and **Import `.cast`** for asciinema v2 recordings).
+  - **Script-to-Cast** for synthesizing deterministic, typo-free `.fcast` files from initial files and a list of commands (with per-step narration captions).
+  - **Export Panel** with `.fcast.json` / `.html` download, localhost/`file://` URL warnings, secret scan banner with one-click **Auto-Redact Secrets**, collapsible Metadata / Captions / Challenge editor, external/inline embed snippets, and raw diff inspector.
 
 ## Quick Embed Example
 

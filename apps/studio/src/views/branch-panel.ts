@@ -1,4 +1,9 @@
-import { BranchRecorder, type ForkCastFile } from "@forkcast/core";
+import {
+  BranchRecorder,
+  encodeCastToHash,
+  type ForkCastFile,
+  scanCastForSecrets,
+} from "@forkcast/core";
 import type { ForkCastElement, TakeoverCapture } from "@forkcast/player";
 import {
   checkedCast,
@@ -32,7 +37,20 @@ function stepCount(n: number) {
   return `${n} ${n === 1 ? "step" : "steps"}`;
 }
 
+function confirmNoSecrets(cast: ForkCastFile, action: string): boolean {
+  const findings = scanCastForSecrets(cast);
+  if (findings.length === 0) return true;
+  const preview = findings
+    .slice(0, 6)
+    .map((f) => `- ${f.kind} (${f.location}): ${f.preview}`)
+    .join("\n");
+  return window.confirm(
+    `Possible sensitive data detected before ${action}:\n\n${preview}\n\nContinue anyway?`,
+  );
+}
+
 function download(cast: ForkCastFile) {
+  if (!confirmNoSecrets(cast, "download")) return;
   const json = JSON.stringify(cast);
   const blob = new Blob([json], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -79,6 +97,7 @@ export function createBranchPanel(
       <button type="button" class="btn branch-parent">Parent frame</button>
       <button type="button" class="btn branch-changes" aria-expanded="false">File changes</button>
       <button type="button" class="btn branch-save">Save locally</button>
+      <button type="button" class="btn branch-share-link">Share link</button>
       <button type="button" class="btn primary branch-download">Download .fcast</button>
     </div>
     <div class="branch-preferences">
@@ -420,6 +439,25 @@ export function createBranchPanel(
   find(".branch-download").addEventListener("click", () => {
     if (selected) download(selected.cast);
   });
+  find(".branch-share-link").addEventListener("click", async () => {
+    if (!selected) return;
+    if (!confirmNoSecrets(selected.cast, "creating a share link")) return;
+    try {
+      const token = await encodeCastToHash(selected.cast);
+      const url = `${window.location.origin}${window.location.pathname}#cast=${token}`;
+      await navigator.clipboard?.writeText(url).catch(() => {});
+      note("Share link copied (#cast=…). Anyone with the link can replay and fork it.");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const isSizeLimit = /exceeds|too large|limit/i.test(msg);
+      note(
+        isSizeLimit
+          ? "Branch is too large for a #cast= link. Download .fcast, host it (e.g. GitHub Gist), and open with ?src=<url>."
+          : msg || "Could not create share link. Download .fcast instead.",
+        true,
+      );
+    }
+  });
   auto.addEventListener("change", () => {
     try {
       localStorage.setItem(AUTOSAVE, String(auto.checked));
@@ -517,9 +555,11 @@ export function createBranchPanel(
   return {
     root,
     note,
-    async findParent(title: string, created: string) {
+    async findParent(title: string, created: string, parentId?: string) {
       await ready;
-      const draft = drafts.find(({ meta }) => meta.title === title && meta.createdAt === created);
+      const byId = parentId ? drafts.find(({ meta }) => meta.id === parentId) : undefined;
+      const draft =
+        byId ?? drafts.find(({ meta }) => meta.title === title && meta.createdAt === created);
       if (draft && !draft.deleting) return materialize(draft);
     },
     loaded(cast: ForkCastFile, localSource: boolean) {

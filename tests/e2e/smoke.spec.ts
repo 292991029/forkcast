@@ -140,4 +140,47 @@ test.describe("ForkCast Studio E2E smoke", () => {
     await player.locator(".fc-challenge-hint-btn").click();
     await expect(player.locator(".fc-challenge-hint-text")).toBeVisible();
   });
+
+  test("toggles inline line diff inside File Drawer for added files", async ({ page }) => {
+    await page.goto("/?demo=csv-cleanup&t=12");
+    const player = page.locator("fork-cast");
+    await player.locator(".fc-files-toggle").click();
+    await expect(player.locator(".fc-files-drawer")).toBeVisible();
+    await expect(player.locator(".fc-files-diff-toggle")).toBeVisible();
+    await player.locator(".fc-files-diff-toggle").click();
+    await expect(player.locator(".fc-file-preview .fc-diff-add").first()).toBeVisible();
+    await expect(player.locator(".fc-files-diff-toggle")).toHaveText("Raw");
+  });
+
+  test("loads a shared branch directly from a #cast= URL hash", async ({ page }) => {
+    const cast = {
+      version: 1,
+      meta: {
+        id: "shared-e2e-1",
+        title: "Hash Shared Cast",
+        cols: 80,
+        rows: 22,
+        adapter: "bashkit-wasm",
+        createdAt: "2026-12-23T10:00:00.000Z",
+      },
+      initialState: {
+        cwd: "/workspace",
+        env: {},
+        files: { "/workspace/hi.txt": "from hash\n" },
+      },
+      checkpoints: [],
+      events: [[0, "o", "$ cat hi.txt\r\nfrom hash\r\n"]],
+    };
+    const token =
+      "r1." +
+      Buffer.from(JSON.stringify(cast), "utf8")
+        .toString("base64")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/g, "");
+    await page.goto(`/#cast=${token}`);
+    const player = page.locator("fork-cast");
+    await expect(player.locator(".fc-title")).toHaveText("Hash Shared Cast");
+    await expect(page.locator(".branch-state")).toContainText("Opened shared branch");
+  });
 });

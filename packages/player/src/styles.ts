@@ -627,4 +627,66 @@ export const PLAYER_STYLES = `
   background: rgba(56, 189, 248, 0.25);
   border-color: #38bdf8;
 }
+
+.fc-files-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fc-diff-add {
+  display: block;
+  background: rgba(16, 185, 129, 0.16);
+  color: #86efac;
+}
+
+.fc-diff-remove {
+  display: block;
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+
+.fc-diff-same {
+  display: block;
+  color: #94a3b8;
+}
+
+.fc-challenge-checks {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-check-item {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.fc-check-item.passed {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.fc-check-item.failed {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.14);
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.fc-recovery-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  font-size: 12px;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.28);
+}
 `;

@@ -210,4 +210,77 @@ describe("validateCast", () => {
       expect(res.errors.some((e) => e.includes("caption"))).toBe(true);
     }
   });
+
+  it("validates optional meta.id and meta.branch.parentId", () => {
+    const good = makeValidCast();
+    good.meta.id = "cast-root-1";
+    good.meta.branch = {
+      parentId: "parent-0",
+      parentTitle: "Root",
+      parentCreatedAt: "2026-12-23T06:00:00.000Z",
+      parentTimeSec: 1,
+      capture: "pty-output",
+    };
+    expect(validateCast(good).ok).toBe(true);
+
+    const badId = makeValidCast();
+    badId.meta.id = "   ";
+    expect(validateCast(badId).ok).toBe(false);
+
+    const badParentId = makeValidCast();
+    badParentId.meta.branch = {
+      parentId: "",
+      parentTitle: "Root",
+      parentCreatedAt: "2026-12-23T06:00:00.000Z",
+      parentTimeSec: 1,
+      capture: "pty-output",
+    };
+    expect(validateCast(badParentId).ok).toBe(false);
+  });
+
+  it("validates optional meta.runtime and meta.challenge.checks", () => {
+    const good = makeValidCast();
+    good.meta.runtime = "bashkit-wasm@0.25.0";
+    good.meta.challenge = {
+      goal: "Create hello.txt",
+      verify: "test -f /workspace/hello.txt",
+      checks: [
+        { label: "File exists", command: "test -f /workspace/hello.txt" },
+        { label: "Contains hello", command: "grep -q hello /workspace/hello.txt" },
+      ],
+    };
+    expect(validateCast(good).ok).toBe(true);
+
+    const badRuntime = makeValidCast();
+    badRuntime.meta.runtime = "   ";
+    const runtimeRes = validateCast(badRuntime);
+    expect(runtimeRes.ok).toBe(false);
+    if (!runtimeRes.ok) {
+      expect(runtimeRes.errors.some((e) => e.includes("meta.runtime"))).toBe(true);
+    }
+
+    const emptyChecks = makeValidCast();
+    emptyChecks.meta.challenge = { goal: "Do it", verify: "true", checks: [] };
+    expect(validateCast(emptyChecks).ok).toBe(false);
+
+    const badCheckItem = makeValidCast();
+    badCheckItem.meta.challenge = {
+      goal: "Do it",
+      verify: "true",
+      checks: [{ label: "", command: "   " }],
+    };
+    const itemRes = validateCast(badCheckItem);
+    expect(itemRes.ok).toBe(false);
+    if (!itemRes.ok) {
+      expect(itemRes.errors.some((e) => e.includes("meta.challenge.checks[0]"))).toBe(true);
+    }
+
+    const tooManyChecks = makeValidCast();
+    tooManyChecks.meta.challenge = {
+      goal: "Do it",
+      verify: "true",
+      checks: Array.from({ length: 21 }, (_, i) => ({ label: `c${i}`, command: "true" })),
+    };
+    expect(validateCast(tooManyChecks).ok).toBe(false);
+  });
 });

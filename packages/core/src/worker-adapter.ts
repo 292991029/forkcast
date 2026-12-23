@@ -19,6 +19,7 @@ export interface WorkerLike {
 
 export interface WorkerBashkitAdapterOptions extends BashkitAdapterOptions {
   createWorker?: () => WorkerLike;
+  workerUrl?: string | URL;
   hardTimeoutBufferMs?: number;
 }
 
@@ -48,6 +49,8 @@ function serializeOptions(
   if (options.maxCommands !== undefined) out.maxCommands = options.maxCommands;
   if (options.maxMemory !== undefined) out.maxMemory = options.maxMemory;
   if (options.maxOutputBytes !== undefined) out.maxOutputBytes = options.maxOutputBytes;
+  if (typeof options.wasmInput === "string") out.wasmInput = options.wasmInput;
+  else if (options.wasmInput instanceof URL) out.wasmInput = options.wasmInput.href;
   return out;
 }
 
@@ -68,6 +71,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
   private readonly hardTimeoutMs: number;
   private fallback: BashkitWasmAdapter | null = null;
   private worker: WorkerLike | null = null;
+  private workerBlobUrl: string | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingCall>();
   private initialized = false;
@@ -87,6 +91,30 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
     return this.fallback;
   }
 
+  private revokeWorkerBlobUrl(): void {
+    if (!this.workerBlobUrl) return;
+    const old = this.workerBlobUrl;
+    this.workerBlobUrl = null;
+    try {
+      URL.revokeObjectURL(old);
+    } catch {
+      // ignore revoke errors
+    }
+  }
+
+  private spawnBlobShimWorker(targetHref: string): WorkerLike {
+    const shim = `import ${JSON.stringify(targetHref)};\n`;
+    const blobUrl = URL.createObjectURL(new Blob([shim], { type: "application/javascript" }));
+    this.workerBlobUrl = blobUrl;
+    try {
+      const worker = new Worker(blobUrl, { type: "module" });
+      return this.attachWorker(worker);
+    } catch (err) {
+      this.revokeWorkerBlobUrl();
+      throw err;
+    }
+  }
+
   private spawnWorker(): WorkerLike | null {
     // JS plugin callbacks and custom loaders cannot be cloned over postMessage.
     if (this.options.loadModule || (this.options.plugins && this.options.plugins.length > 0)) {
@@ -104,10 +132,29 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
     }
     try {
       const workerSpec = "./bashkit-worker.js";
-      const worker = new Worker(new URL(/* @vite-ignore */ workerSpec, import.meta.url), {
-        type: "module",
-      });
-      return this.attachWorker(worker);
+      const targetUrl = this.options.workerUrl
+        ? new URL(String(this.options.workerUrl), import.meta.url)
+        : new URL(/* @vite-ignore */ workerSpec, import.meta.url);
+      const pageOrigin = (globalThis as { location?: { origin?: string } }).location?.origin;
+      const isCrossOrigin =
+        typeof pageOrigin === "string" && pageOrigin !== "null" && targetUrl.origin !== pageOrigin;
+
+      if (isCrossOrigin) {
+        return this.spawnBlobShimWorker(targetUrl.href);
+      }
+
+      try {
+        const worker = new Worker(targetUrl, { type: "module" });
+        return this.attachWorker(worker);
+      } catch (err) {
+        const isSecurityError =
+          (err instanceof DOMException && err.name === "SecurityError") ||
+          (err instanceof Error && err.name === "SecurityError");
+        if (isSecurityError) {
+          return this.spawnBlobShimWorker(targetUrl.href);
+        }
+        throw err;
+      }
     } catch {
       return null;
     }
@@ -143,6 +190,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
   }
 
   private terminateWorker(): void {
+    this.revokeWorkerBlobUrl();
     if (!this.worker) return;
     const old = this.worker;
     this.worker = null;
@@ -201,6 +249,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
         await this.rpc({ type: "configure", options: serializeOptions(this.options) });
         await this.rpc({ type: "init" }, { onProgress });
         this.initialized = true;
+        this.revokeWorkerBlobUrl();
       } catch {
         // Fall back transparently to in-thread BashkitWasmAdapter on worker load failure
         this.terminateWorker();
@@ -209,6 +258,10 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
       }
     }
     return true;
+  }
+
+  isUsingFallback(): boolean {
+    return this.fallback !== null;
   }
 
   async prefetch(): Promise<void> {

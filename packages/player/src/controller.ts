@@ -1,17 +1,20 @@
 import {
   type CastChallenge,
   CastClock,
+  type ChallengeCheckResult,
   type Checkpoint,
   type FileEntry,
   type ForkCastFile,
   fileEntriesEqual,
   findCheckpointAt,
   formatPrompt,
+  formatSandboxError,
   normalizeNewlines,
   type PtySession,
   reconstructStateAt,
   type SandboxAdapter,
   type SandboxSession,
+  type SandboxState,
   type VerifyResult,
   type WorkspaceCapture,
 } from "@forkcast/core";
@@ -24,6 +27,7 @@ export type FileChangeKind = "unchanged" | "added" | "modified" | "deleted";
 export interface WorkspaceFileItem {
   path: string;
   entry: FileEntry | null;
+  prevEntry?: FileEntry | null;
   status: FileChangeKind;
 }
 
@@ -47,11 +51,13 @@ export interface PlayerSnapshot {
   activeCaption: string | null;
   cwd: string;
   isPtyMode: boolean;
+  isWorkerFallback: boolean;
   hasPoster: boolean;
   fileCount: number;
   challenge: CastChallenge | null;
   challengeStatus: ChallengeStatus;
   challengeMessage: string | null;
+  challengeChecks: ChallengeCheckResult[];
   suggestions: string[];
 }
 
@@ -106,6 +112,7 @@ export class PlayerController {
   private liveFileCount = 0;
   private challengeStatus: ChallengeStatus = "idle";
   private challengeMessage: string | null = null;
+  private challengeChecks: ChallengeCheckResult[] = [];
 
   constructor(
     sink: TerminalSink,
@@ -145,11 +152,13 @@ export class PlayerController {
       activeCaption: !isLive ? (replayCp?.checkpoint?.caption ?? null) : null,
       cwd: this.currentCwd,
       isPtyMode: this.ptySession !== null,
+      isWorkerFallback: Boolean(this.adapter.isUsingFallback?.()),
       hasPoster: this.posterRendered && this.mode === "IDLE",
       fileCount: isLive ? this.liveFileCount : replayFileCount,
       challenge: this.cast?.meta.challenge ?? null,
       challengeStatus: this.challengeStatus,
       challengeMessage: this.challengeMessage,
+      challengeChecks: this.challengeChecks,
       suggestions: this.cast?.meta.suggestions ?? [],
     };
   }
@@ -170,6 +179,7 @@ export class PlayerController {
     this.liveFileCount = Object.keys(cast.initialState.files).length;
     this.challengeStatus = "idle";
     this.challengeMessage = null;
+    this.challengeChecks = [];
     this.mode = "IDLE";
 
     this.sink.reset();
@@ -275,7 +285,7 @@ export class PlayerController {
     this.ptySession?.resize(cols, rows);
   }
 
-  async takeOver(): Promise<void> {
+  async takeOver(overrideState?: SandboxState): Promise<void> {
     if (!this.cast || !this.clock) return;
     if (this.mode === "LOADING_SANDBOX" || this.mode === "LIVE_TAKEOVER") return;
 
@@ -301,10 +311,11 @@ export class PlayerController {
       if (epoch !== this.takeOverEpoch) return;
 
       const reconstructed = reconstructStateAt(cast, this.pausedAtSec);
+      const targetState = overrideState ?? reconstructed.state;
       const usePty = typeof this.adapter.createPtySession === "function";
 
       if (usePty) {
-        const pty = await this.adapter.createPtySession!(reconstructed.state, {
+        const pty = await this.adapter.createPtySession!(targetState, {
           cols: cast.meta.cols,
           rows: cast.meta.rows,
         });
@@ -315,7 +326,7 @@ export class PlayerController {
         this.ptySession = pty;
         this.session = null;
       } else {
-        const session = await this.adapter.createSession(reconstructed.state);
+        const session = await this.adapter.createSession(targetState);
         if (epoch !== this.takeOverEpoch) {
           session.dispose();
           return;
@@ -326,23 +337,27 @@ export class PlayerController {
 
       this.activeCheckpoint = reconstructed.checkpoint;
       this.activeCheckpointIndex = reconstructed.checkpointIndex;
-      this.currentCwd = reconstructed.state.cwd;
-      this.liveBaseFiles = structuredClone(reconstructed.state.files);
+      this.currentCwd = targetState.cwd;
+      this.liveBaseFiles = structuredClone(targetState.files);
       this.liveFileCount = Object.keys(this.liveBaseFiles).length;
       this.challengeStatus = "idle";
       this.challengeMessage = null;
+      this.challengeChecks = [];
       this.editor.setHistory(reconstructed.historyCommands);
       this.updateEditorPrompt();
 
       this.mode = "LIVE_TAKEOVER";
       this.loadingMessage = null;
 
-      const label = reconstructed.checkpoint
-        ? `forked at ${formatTimeShort(this.pausedAtSec)} (${reconstructed.checkpoint.command || reconstructed.checkpoint.id})`
-        : `forked at initial state (${formatTimeShort(this.pausedAtSec)})`;
+      const label = overrideState
+        ? `restored live session (${formatTimeShort(this.pausedAtSec)})`
+        : reconstructed.checkpoint
+          ? `forked at ${formatTimeShort(this.pausedAtSec)} (${reconstructed.checkpoint.command || reconstructed.checkpoint.id})`
+          : `forked at initial state (${formatTimeShort(this.pausedAtSec)})`;
       const modeTag = this.ptySession ? "Live WASM PTY" : "Live WASM Sandbox";
       this.sink.write(
-        `\r\n\x1b[36m── ${modeTag} · ${label} (type 'exit' or click Return to Cast) ──\x1b[0m\r\n`,
+        `\r\n\x1b[36m── ${modeTag} · ${label} ──\x1b[0m\r\n` +
+          `\x1b[2mOffline POSIX sandbox (bash, jq, awk, sed, grep, vi, less) · type 'exit' or click Return to Cast\x1b[0m\r\n`,
       );
       if (this.ptySession) {
         const initial = await this.ptySession.send("");
@@ -358,7 +373,7 @@ export class PlayerController {
       if (epoch !== this.takeOverEpoch) return;
       this.mode = "PAUSED";
       this.loadingMessage = null;
-      this.errorMessage = err instanceof Error ? err.message : "Failed to initialize WASM sandbox.";
+      this.errorMessage = formatSandboxError(err);
       this.emit();
     }
   }
@@ -371,6 +386,41 @@ export class PlayerController {
     if (this.mode !== "LIVE_TAKEOVER") return;
     const trimmed = command.endsWith("\r") || command.endsWith("\n") ? command : `${command}\r`;
     await this.handleTerminalInput(trimmed);
+  }
+
+  async prefillInTakeOver(command: string): Promise<void> {
+    if (!this.cast || !this.clock) return;
+    if (this.mode !== "LIVE_TAKEOVER") {
+      await this.takeOver();
+    }
+    if (this.mode !== "LIVE_TAKEOVER") return;
+    await this.handleTerminalInput(command);
+    this.sink.focus();
+  }
+
+  async exportLiveState(): Promise<SandboxState | null> {
+    if (this.mode !== "LIVE_TAKEOVER") return null;
+    if (this.ptySession?.readWorkspace) {
+      const snap = await this.ptySession.readWorkspace();
+      return {
+        cwd: this.currentCwd,
+        env: { ...(this.cast?.initialState.env ?? {}) },
+        files: structuredClone(snap.files),
+        dirs: [...snap.dirs],
+      };
+    }
+    if (this.ptySession?.readFiles) {
+      const files = await this.ptySession.readFiles();
+      return {
+        cwd: this.currentCwd,
+        env: { ...(this.cast?.initialState.env ?? {}) },
+        files: structuredClone(files),
+      };
+    }
+    if (this.session) {
+      return await this.session.getState();
+    }
+    return null;
   }
 
   async resetFrame(): Promise<void> {
@@ -407,6 +457,7 @@ export class PlayerController {
       this.liveFileCount = Object.keys(this.liveBaseFiles).length;
       this.challengeStatus = "idle";
       this.challengeMessage = null;
+      this.challengeChecks = [];
       this.editor.setHistory(reconstructed.historyCommands);
       this.updateEditorPrompt();
       if (wasAltScreen) {
@@ -449,6 +500,7 @@ export class PlayerController {
     this.activeCheckpointIndex = -1;
     this.challengeStatus = "idle";
     this.challengeMessage = null;
+    this.challengeChecks = [];
     this.mode = "PAUSED";
     if (wasAltScreen) {
       this.sink.write("\x1b[?1049l\x1b[0m");
@@ -495,15 +547,15 @@ export class PlayerController {
       const prev = baseFiles[path];
       const next = currentFiles[path];
       if (prev === undefined && next !== undefined) {
-        return { path, entry: next, status: "added" as const };
+        return { path, entry: next, prevEntry: null, status: "added" as const };
       }
       if (prev !== undefined && next === undefined) {
-        return { path, entry: null, status: "deleted" as const };
+        return { path, entry: null, prevEntry: prev, status: "deleted" as const };
       }
       if (prev !== undefined && next !== undefined && !fileEntriesEqual(prev, next)) {
-        return { path, entry: next, status: "modified" as const };
+        return { path, entry: next, prevEntry: prev, status: "modified" as const };
       }
-      return { path, entry: next ?? null, status: "unchanged" as const };
+      return { path, entry: next ?? null, prevEntry: prev ?? null, status: "unchanged" as const };
     });
   }
 
@@ -520,21 +572,47 @@ export class PlayerController {
     if (this.takeOverEpoch !== epoch) return null;
     this.challengeStatus = "checking";
     this.challengeMessage = "Checking solution…";
+    this.challengeChecks = [];
     this.emit();
 
-    let result: VerifyResult;
-    try {
+    const runOne = async (cmd: string): Promise<VerifyResult> => {
       if (this.ptySession?.verifyCommand) {
-        result = await this.ptySession.verifyCommand(challenge.verify);
-      } else if (this.session) {
-        const res = await this.session.execute(challenge.verify);
-        result = {
+        return await this.ptySession.verifyCommand(cmd);
+      }
+      if (this.session) {
+        const res = await this.session.execute(cmd);
+        return {
           passed: res.exitCode === 0,
           output: (res.stdout || res.stderr || "").trim(),
           exitCode: res.exitCode,
         };
+      }
+      return { passed: false, output: "No active sandbox session.", exitCode: 1 };
+    };
+
+    let result: VerifyResult;
+    try {
+      if (challenge.checks && challenge.checks.length > 0) {
+        const checks: ChallengeCheckResult[] = [];
+        for (const item of challenge.checks) {
+          const single = await runOne(item.command);
+          checks.push({
+            label: item.label,
+            passed: single.passed,
+            output: single.output,
+            exitCode: single.exitCode,
+          });
+        }
+        const passedCount = checks.filter((c) => c.passed).length;
+        const passed = passedCount === checks.length;
+        result = {
+          passed,
+          output: `${passedCount}/${checks.length} checks passed`,
+          exitCode: passed ? 0 : 1,
+          checks,
+        };
       } else {
-        result = { passed: false, output: "No active sandbox session.", exitCode: 1 };
+        result = await runOne(challenge.verify);
       }
     } catch (err) {
       result = {
@@ -546,6 +624,7 @@ export class PlayerController {
 
     if (this.takeOverEpoch !== epoch || this.challengeStatus !== "checking") return null;
     this.challengeStatus = result.passed ? "passed" : "failed";
+    this.challengeChecks = result.checks ?? [];
     this.capture?.review?.(result.passed);
     this.challengeMessage = result.passed
       ? result.output || "Challenge solved!"
@@ -582,6 +661,7 @@ export class PlayerController {
               this.liveFileCount = Object.keys(workspace.files).length;
               this.challengeStatus = "idle";
               this.challengeMessage = null;
+              this.challengeChecks = [];
               this.capture.checkpoint({ ...workspace, cwd: this.currentCwd });
               this.emit();
             }

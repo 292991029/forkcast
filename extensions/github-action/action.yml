@@ -16,6 +16,10 @@ inputs:
     description: "Fail if any step exitCode does not match expectExitCode (build mode only)"
     required: false
     default: "true"
+  fail-on-secrets:
+    description: "Fail if possible secrets are detected in the recording"
+    required: false
+    default: "false"
   working-directory:
     description: "Directory where ForkCast repository is checked out"
     required: false
@@ -31,7 +35,11 @@ runs:
         set -euo pipefail
         CLI="packages/core/bin/forkcast.mjs"
         if [ "${{ inputs.mode }}" = "validate" ]; then
-          node "$CLI" validate "${{ inputs.input }}"
+          ARGS=(validate "${{ inputs.input }}")
+          if [ "${{ inputs.fail-on-secrets }}" = "true" ]; then
+            ARGS+=(--fail-on-secrets)
+          fi
+          node "$CLI" "${ARGS[@]}"
         elif [ "${{ inputs.mode }}" = "build" ]; then
           ARGS=(build "${{ inputs.input }}")
           if [ -n "${{ inputs.output }}" ]; then
@@ -39,6 +47,9 @@ runs:
           fi
           if [ "${{ inputs.check }}" = "true" ]; then
             ARGS+=(--check)
+          fi
+          if [ "${{ inputs.fail-on-secrets }}" = "true" ]; then
+            ARGS+=(--fail-on-secrets)
           fi
           node "$CLI" "${ARGS[@]}"
         else

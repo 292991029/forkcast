@@ -19,10 +19,18 @@ export interface PtyOutput {
   cwd?: string;
 }
 
+export interface ChallengeCheckResult {
+  label: string;
+  passed: boolean;
+  output: string;
+  exitCode: number;
+}
+
 export interface VerifyResult {
   passed: boolean;
   output: string;
   exitCode: number;
+  checks?: ChallengeCheckResult[];
 }
 
 export interface PluginBuiltinFs {
@@ -82,6 +90,7 @@ export interface SandboxAdapter {
   readonly id: string;
   init(onProgress?: (status: string) => void): Promise<void>;
   prefetch?(): Promise<void>;
+  isUsingFallback?(): boolean;
   createSession(initialState: SandboxState): Promise<SandboxSession>;
   createPtySession?(
     initialState: SandboxState,

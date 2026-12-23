@@ -374,9 +374,22 @@ body {
 
 .step-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.fc-cp-edit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .step-row,
+  .fc-cp-edit-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .term-box {

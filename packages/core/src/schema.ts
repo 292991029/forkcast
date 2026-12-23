@@ -32,14 +32,21 @@ export interface Checkpoint {
 
 export type CastEvent = [timeSec: number, type: "o" | "c", data: string];
 
+export interface ChallengeCheck {
+  label: string;
+  command: string;
+}
+
 export interface CastChallenge {
   goal: string;
   verify: string;
   hint?: string;
+  checks?: ChallengeCheck[];
 }
 
 /** Optional provenance. Branch playback never needs to fetch the parent. */
 export interface BranchOrigin {
+  parentId?: string;
   parentTitle: string;
   parentCreatedAt: string;
   parentTimeSec: number;
@@ -48,12 +55,14 @@ export interface BranchOrigin {
 }
 
 export interface ForkCastMeta {
+  id?: string;
   branch?: BranchOrigin;
   title: string;
   description?: string;
   cols: number;
   rows: number;
   adapter: string;
+  runtime?: string;
   createdAt: string;
   author?: string;
   prompt?: string;
@@ -252,10 +261,20 @@ function validateTimeline(
     if (meta.prompt !== undefined && typeof meta.prompt !== "string") {
       errors.push("meta.prompt must be a string.");
     }
+    if (meta.id !== undefined && (typeof meta.id !== "string" || meta.id.trim().length === 0)) {
+      errors.push("meta.id must be a non-empty string.");
+    }
+    if (
+      meta.runtime !== undefined &&
+      (typeof meta.runtime !== "string" || meta.runtime.trim().length === 0)
+    ) {
+      errors.push("meta.runtime must be a non-empty string.");
+    }
     if (meta.branch !== undefined) {
       const b = meta.branch;
       if (
         !isPlainObject(b) ||
+        (b.parentId !== undefined && (typeof b.parentId !== "string" || !b.parentId.trim())) ||
         typeof b.parentTitle !== "string" ||
         !b.parentTitle.trim() ||
         typeof b.parentCreatedAt !== "string" ||
@@ -283,6 +302,30 @@ function validateTimeline(
         }
         if (meta.challenge.hint !== undefined && typeof meta.challenge.hint !== "string") {
           errors.push("meta.challenge.hint must be a string.");
+        }
+        if (meta.challenge.checks !== undefined) {
+          if (!Array.isArray(meta.challenge.checks) || meta.challenge.checks.length === 0) {
+            errors.push("meta.challenge.checks must be a non-empty array of check objects.");
+          } else if (meta.challenge.checks.length > 20) {
+            errors.push(
+              `meta.challenge.checks exceeds maximum length (${meta.challenge.checks.length} > 20).`,
+            );
+          } else {
+            for (let i = 0; i < meta.challenge.checks.length; i++) {
+              const check = meta.challenge.checks[i];
+              if (
+                !isPlainObject(check) ||
+                typeof check.label !== "string" ||
+                check.label.trim().length === 0 ||
+                typeof check.command !== "string" ||
+                check.command.trim().length === 0
+              ) {
+                errors.push(
+                  `meta.challenge.checks[${i}] must have non-empty label and command strings.`,
+                );
+              }
+            }
+          }
         }
       }
     }

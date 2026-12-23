@@ -34,18 +34,26 @@ export interface ForkCastFile {
 ## 2. Metadata (`ForkCastMeta` & `CastChallenge`)
 
 ```ts
+export interface ChallengeCheck {
+  label: string;
+  command: string;
+}
+
 export interface CastChallenge {
   goal: string;
   verify: string;
   hint?: string;
+  checks?: ChallengeCheck[];
 }
 
 export interface ForkCastMeta {
+  id?: string;
   title: string;
   description?: string;
   cols: number;
   rows: number;
   adapter: string;
+  runtime?: string;
   createdAt: string; // ISO-8601 timestamp
   author?: string;
   prompt?: string;
@@ -53,6 +61,7 @@ export interface ForkCastMeta {
   suggestions?: string[];
   branch?: {
     capture: "pty-output";
+    parentId?: string;
     parentTitle: string;
     parentCreatedAt: string;
     parentTimeSec: number;
@@ -66,12 +75,14 @@ export interface ForkCastMeta {
 - `title`: Non-empty string describing the recording.
 - `cols`, `rows`: Positive integers specifying the recorded terminal viewport. Playback locks to these dimensions to preserve exact ANSI line wrapping.
 - `adapter`: Non-empty identifier of the recording runtime (e.g., `"bashkit-wasm"`).
+- `runtime`: Optional version pin for the runtime engine (e.g., `"bashkit-wasm@0.25.0"`).
 - `createdAt`: Non-empty, parseable ISO-8601 date-time string (`!Number.isNaN(Date.parse(createdAt))`).
 - `prompt`: Optional template rendered in LineEditor mode; `{cwd}` is substituted with the current working directory.
 - `challenge`: Optional interactive task definition for live takeover verification:
   - `goal`: Non-empty task description shown to the learner.
   - `verify`: Non-empty shell command executed in a clean snapshot clone (`exitCode === 0` indicates pass).
   - `hint`: Optional human-readable hint (hidden behind a non-spoiler toggle in `<fork-cast>`).
+  - `checks`: Optional non-empty array (max 20 items) of `{ label, command }` sub-checks rendered individually in the Challenge bar checklist.
 - `suggestions`: Optional array (max 20 items) of non-empty shell command strings rendered as one-click **Try in Take Over** chips by `<fork-cast>`.
 
 ---
@@ -125,6 +136,7 @@ export interface Checkpoint {
   env: Record<string, string>;
   fsDiff: FsDiff;
   label?: string;
+  caption?: string;
 }
 
 export type CastEvent = [timeSec: number, type: "o" | "c", data: string];

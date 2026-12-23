@@ -12,7 +12,7 @@ export interface DraftInfo {
 }
 
 export interface DraftSummary extends DraftInfo {
-  meta: Pick<ForkCastMeta, "title" | "branch" | "createdAt">;
+  meta: Pick<ForkCastMeta, "id" | "title" | "branch" | "createdAt">;
   steps: number;
 }
 export type Recording = DraftInfo & { cast: ForkCastFile };
@@ -24,12 +24,12 @@ interface Header extends DraftSummary {
 }
 
 export function summarize({ id, updated, verdict, cast }: Recording): DraftSummary {
-  const { title, createdAt, branch } = cast.meta;
+  const { id: castId, title, createdAt, branch } = cast.meta;
   return {
     id,
     updated,
     verdict,
-    meta: { title, createdAt, branch },
+    meta: { ...(castId ? { id: castId } : {}), title, createdAt, branch },
     steps: cast.checkpoints.length,
   };
 }

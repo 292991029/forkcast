@@ -5,5 +5,7 @@ export * from "./branch.js";
 export * from "./clock.js";
 export * from "./recorder.js";
 export * from "./schema.js";
+export * from "./secret-scan.js";
+export * from "./share.js";
 export * from "./state.js";
 export * from "./worker-adapter.js";

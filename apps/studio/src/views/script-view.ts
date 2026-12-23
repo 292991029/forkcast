@@ -165,10 +165,19 @@ export function createScriptView(): HTMLElement {
       const labelInput = document.createElement("input");
       labelInput.type = "text";
       labelInput.className = "input";
-      labelInput.placeholder = "Checkpoint label (optional)";
+      labelInput.placeholder = "Label (optional)";
       labelInput.value = step.label ?? "";
       labelInput.addEventListener("input", () => {
         steps[idx].label = labelInput.value || undefined;
+      });
+
+      const captionInput = document.createElement("input");
+      captionInput.type = "text";
+      captionInput.className = "input";
+      captionInput.placeholder = "Caption (narration, optional)";
+      captionInput.value = step.caption ?? "";
+      captionInput.addEventListener("input", () => {
+        steps[idx].caption = captionInput.value || undefined;
       });
 
       const rmBtn = document.createElement("button");
@@ -180,7 +189,7 @@ export function createScriptView(): HTMLElement {
         renderSteps();
       });
 
-      row.append(cmdInput, labelInput, rmBtn);
+      row.append(cmdInput, labelInput, captionInput, rmBtn);
       stepsEl.appendChild(row);
     });
   };
@@ -279,7 +288,11 @@ export function createScriptView(): HTMLElement {
       wrap.appendChild(player);
       previewSlot.appendChild(wrap);
       player.load(cast);
-      previewSlot.appendChild(createExportPanel(cast));
+      previewSlot.appendChild(
+        createExportPanel(cast, {
+          onCastUpdated: (updated) => player.load(updated),
+        }),
+      );
       statusEl.textContent = `Generated ${cast.checkpoints.length} checkpoints.`;
     } catch (err) {
       statusEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;

@@ -179,4 +179,89 @@ describe("WorkerBashkitAdapter", () => {
     expect(ok2.stdout.trim()).toBe("worker-2:echo recovered");
     session.dispose();
   });
+
+  it("uses a module Blob shim when workerUrl is cross-origin", async () => {
+    const createdUrls: string[] = [];
+    const createdBlobs: Blob[] = [];
+    const revokedUrls: string[] = [];
+    const prevWorker = globalThis.Worker;
+    const prevLocation = (globalThis as { location?: unknown }).location;
+    const prevCreateObjectURL = URL.createObjectURL;
+    const prevRevokeObjectURL = URL.revokeObjectURL;
+
+    class FakeWorker {
+      onmessage: ((ev: MessageEvent<WorkerResponse>) => void) | null = null;
+      onerror: ((ev: ErrorEvent) => void) | null = null;
+      constructor(url: string | URL) {
+        createdUrls.push(String(url));
+      }
+      postMessage(raw: unknown) {
+        const msg = raw as WorkerRequest;
+        queueMicrotask(() => {
+          this.onmessage?.({ data: { id: msg.id, ok: true } } as MessageEvent<WorkerResponse>);
+        });
+      }
+      terminate() {}
+    }
+
+    globalThis.Worker = FakeWorker as unknown as typeof Worker;
+    Object.defineProperty(globalThis, "location", {
+      value: { origin: "https://docs.example.com" },
+      configurable: true,
+      writable: true,
+    });
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      createdBlobs.push(blob);
+      return "blob:https://docs.example.com/mock-worker";
+    });
+    URL.revokeObjectURL = vi.fn((url: string) => {
+      revokedUrls.push(url);
+    });
+
+    try {
+      const adapter = new WorkerBashkitAdapter({
+        workerUrl: "https://cdn.example.org/embed/bashkit-worker.js",
+      });
+      await adapter.init();
+      expect(createdUrls).toEqual(["blob:https://docs.example.com/mock-worker"]);
+      expect(createdBlobs).toHaveLength(1);
+      expect(await createdBlobs[0].text()).toContain(
+        'import "https://cdn.example.org/embed/bashkit-worker.js";',
+      );
+      expect(revokedUrls).toContain("blob:https://docs.example.com/mock-worker");
+    } finally {
+      globalThis.Worker = prevWorker;
+      Object.defineProperty(globalThis, "location", {
+        value: prevLocation,
+        configurable: true,
+        writable: true,
+      });
+      URL.createObjectURL = prevCreateObjectURL;
+      URL.revokeObjectURL = prevRevokeObjectURL;
+    }
+  });
+
+  it("forwards wasmInput URL string in configure RPC", async () => {
+    const configured: unknown[] = [];
+    const adapter = new WorkerBashkitAdapter({
+      wasmInput: new URL("https://cdn.example.com/bashkit_wasm_bg.wasm"),
+      createWorker() {
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate() {},
+          postMessage(raw) {
+            const msg = raw as WorkerRequest;
+            if (msg.type === "configure") configured.push(msg.options);
+            queueMicrotask(() => {
+              w.onmessage?.({ data: { id: msg.id, ok: true } } as MessageEvent<WorkerResponse>);
+            });
+          },
+        };
+        return w;
+      },
+    });
+    await adapter.init();
+    expect(configured).toEqual([{ wasmInput: "https://cdn.example.com/bashkit_wasm_bg.wasm" }]);
+  });
 });

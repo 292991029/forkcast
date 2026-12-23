@@ -172,4 +172,27 @@ describe("branch capture", () => {
     expect(validateCast(original).ok).toBe(true);
     expect(() => new BranchRecorder(original, Number.NaN, "")).toThrow(/time/);
   });
+
+  it("assigns a stable meta.id and preserves parent.meta.id in child meta.branch.parentId", () => {
+    const parent = source();
+    parent.meta.id = "stable-parent-id";
+    const child = new BranchRecorder(parent, 1, "$ ").checkpoint({
+      cwd: "/workspace",
+      files: {},
+      dirs: [],
+    });
+    expect(typeof child.meta.id).toBe("string");
+    expect(child.meta.id?.trim().length).toBeGreaterThan(0);
+    expect(child.meta.id).not.toBe(parent.meta.id);
+    expect(child.meta.branch?.parentId).toBe("stable-parent-id");
+
+    const grandchild = new BranchRecorder(child, 0.001, "$ ").checkpoint({
+      cwd: "/workspace",
+      files: {},
+      dirs: [],
+    });
+    expect(grandchild.meta.branch?.parentId).toBe(child.meta.id);
+    expect(validateCast(child).ok).toBe(true);
+    expect(validateCast(grandchild).ok).toBe(true);
+  });
 });

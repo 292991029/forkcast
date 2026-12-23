@@ -505,4 +505,88 @@ describe("PlayerController", () => {
     expect(ctrl.state.cwd).toBe("/workspace/sub");
     expect(snapshots).toContain("/workspace/sub");
   });
+
+  it("prefills commands without pressing Enter and exports live state", async () => {
+    const sink = makeMockSink();
+    const sent: string[] = [];
+    const adapter: SandboxAdapter = {
+      id: "pty-prefill",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async (initialState) => ({
+        send: vi.fn(async (data: string) => {
+          sent.push(data);
+          return { output: data, exited: false, cwd: initialState.cwd };
+        }),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        readWorkspace: async () => ({
+          files: { "/workspace/saved.txt": "hello\n" },
+          dirs: ["/workspace/sub"],
+        }),
+        dispose: vi.fn(),
+      })),
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    expect(await ctrl.exportLiveState()).toBeNull();
+
+    await ctrl.prefillInTakeOver("echo hello");
+    expect(ctrl.state.mode).toBe("LIVE_TAKEOVER");
+    expect(sent).toEqual(["", "echo hello"]);
+
+    const exported = await ctrl.exportLiveState();
+    expect(exported?.files).toEqual({ "/workspace/saved.txt": "hello\n" });
+    expect(exported?.dirs).toEqual(["/workspace/sub"]);
+
+    // Verify takeOver(overrideState) hydrates custom state
+    ctrl.returnToCast();
+    await ctrl.takeOver({
+      cwd: "/workspace/custom",
+      env: {},
+      files: { "/workspace/custom/a.txt": "1" },
+    });
+    expect(ctrl.state.cwd).toBe("/workspace/custom");
+  });
+
+  it("evaluates multi-check challenge checklists with per-check results", async () => {
+    const sink = makeMockSink();
+    const adapter: SandboxAdapter = {
+      id: "pty-checks",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn(async () => ({ output: "$ ", exited: false })),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        verifyCommand: vi.fn(async (cmd: string) => ({
+          passed: cmd === "check-a",
+          output: cmd === "check-a" ? "ok" : "missing b",
+          exitCode: cmd === "check-a" ? 0 : 1,
+        })),
+        dispose: vi.fn(),
+      })),
+    };
+
+    const cast = makeCast();
+    cast.meta.challenge = {
+      goal: "Pass both checks",
+      verify: "check-a && check-b",
+      checks: [
+        { label: "Has A", command: "check-a" },
+        { label: "Has B", command: "check-b" },
+      ],
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(cast);
+    const result = await ctrl.checkChallenge();
+    expect(result?.passed).toBe(false);
+    expect(result?.output).toBe("1/2 checks passed");
+    expect(ctrl.state.challengeChecks).toEqual([
+      { label: "Has A", passed: true, output: "ok", exitCode: 0 },
+      { label: "Has B", passed: false, output: "missing b", exitCode: 1 },
+    ]);
+  });
 });

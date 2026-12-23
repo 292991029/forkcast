@@ -10,8 +10,10 @@ export interface ParsedForkCastFence {
   theme?: string;
   poster?: string;
   startAt?: string;
+  prefetch?: string;
   autoTakeOver?: boolean;
   autoplay?: boolean;
+  allowExportSubmission?: boolean;
 }
 
 interface MarkdownItToken {
@@ -60,14 +62,42 @@ export function parseForkCastFenceInfo(info: string): ParsedForkCastFence {
     else if (key === "theme") result.theme = val;
     else if (key === "poster") result.poster = val;
     else if (key === "start-at" || key === "startat") result.startAt = val;
+    else if (key === "prefetch") result.prefetch = val;
     else if (key === "auto-takeover" || key === "autotakeover") {
       result.autoTakeOver = val === "true" || val === "1";
     } else if (key === "autoplay") {
       result.autoplay = val === "true" || val === "1";
+    } else if (key === "allow-export-submission" || key === "allowexportsubmission") {
+      result.allowExportSubmission = val === "true" || val === "1";
     }
     match = attrRegex.exec(rest);
   }
   return result;
+}
+
+function buildNoscriptSummary(rawJson: string): string {
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      meta?: { title?: string };
+      checkpoints?: Array<{ command?: string; label?: string }>;
+    };
+    const title = typeof parsed.meta?.title === "string" ? parsed.meta.title.trim() : "";
+    const cmds = Array.isArray(parsed.checkpoints)
+      ? parsed.checkpoints
+          .map((cp) => (typeof cp.command === "string" ? cp.command.trim() : ""))
+          .filter(Boolean)
+          .slice(0, 12)
+      : [];
+    if (!title && cmds.length === 0) return "";
+    const parts: string[] = [];
+    if (title) parts.push(`<strong>${escapeAttr(title)}</strong>`);
+    if (cmds.length > 0) {
+      parts.push(`<pre><code>${cmds.map((c) => `$ ${escapeAttr(c)}`).join("\n")}</code></pre>`);
+    }
+    return `<noscript>${parts.join("\n")}</noscript>`;
+  } catch {
+    return "";
+  }
 }
 
 export function renderForkCastHtml(
@@ -85,8 +115,10 @@ export function renderForkCastHtml(
   if (theme) attrs.push(`theme="${escapeAttr(theme)}"`);
   if (poster) attrs.push(`poster="${escapeAttr(poster)}"`);
   if (parsed.startAt !== undefined) attrs.push(`start-at="${escapeAttr(parsed.startAt)}"`);
+  if (parsed.prefetch) attrs.push(`prefetch="${escapeAttr(parsed.prefetch)}"`);
   if (parsed.autoTakeOver) attrs.push(`auto-takeover="true"`);
   if (parsed.autoplay) attrs.push(`autoplay="true"`);
+  if (parsed.allowExportSubmission) attrs.push(`allow-export-submission="true"`);
 
   const scriptTag = options.scriptUrl
     ? `<script type="module" src="${escapeAttr(options.scriptUrl)}"></script>\n`
@@ -96,7 +128,8 @@ export function renderForkCastHtml(
   const body = content.trim();
 
   if (!src && body.length > 0) {
-    return `${scriptTag}<fork-cast${attrStr}><script type="application/json">${escapeScriptJson(body)}</script></fork-cast>\n`;
+    const noscript = buildNoscriptSummary(body);
+    return `${scriptTag}<fork-cast${attrStr}><script type="application/json">${escapeScriptJson(body)}</script>${noscript}</fork-cast>\n`;
   }
   return `${scriptTag}<fork-cast${attrStr}></fork-cast>\n`;
 }

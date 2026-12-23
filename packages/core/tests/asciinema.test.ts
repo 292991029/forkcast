@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -192,6 +200,104 @@ describe("forkcast CLI", () => {
       );
       expect(impOut).toContain("IMPORTED:");
       expect(validateCast(JSON.parse(readFileSync(importedPath, "utf8"))).ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("mounts --workspace files on import-cast and skips .git/node_modules", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forkcast-ws-"));
+    try {
+      const wsDir = join(dir, "proj");
+      mkdirSync(join(wsDir, "src"), { recursive: true });
+      mkdirSync(join(wsDir, ".git"), { recursive: true });
+      mkdirSync(join(wsDir, "node_modules"), { recursive: true });
+      writeFileSync(join(wsDir, "src/app.txt"), "hello workspace\n");
+      writeFileSync(join(wsDir, "data.bin"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
+      writeFileSync(join(wsDir, ".git/config"), "ignored");
+      writeFileSync(join(wsDir, "node_modules/pkg.js"), "ignored");
+
+      const castPath = join(dir, "demo.cast");
+      const outPath = join(dir, "demo.fcast.json");
+      writeFileSync(
+        castPath,
+        '{"version":2,"width":80,"height":24,"title":"WS"}\n[0.1,"o","ok\\r\\n"]\n',
+      );
+      execFileSync(
+        process.execPath,
+        [cliPath, "import-cast", castPath, "--workspace", wsDir, "-o", outPath],
+        { encoding: "utf8" },
+      );
+
+      const imported = JSON.parse(readFileSync(outPath, "utf8"));
+      expect(validateCast(imported).ok).toBe(true);
+      expect(imported.initialState.files["/workspace/src/app.txt"]).toBe("hello workspace\n");
+      expect(imported.initialState.files["/workspace/data.bin"]).toEqual({
+        encoding: "base64",
+        data: Buffer.from([0x00, 0x01, 0x02, 0xff]).toString("base64"),
+      });
+      expect(imported.initialState.files["/workspace/.git/config"]).toBeUndefined();
+      expect(imported.initialState.files["/workspace/node_modules/pkg.js"]).toBeUndefined();
+      expect(imported.initialState.dirs).toContain("/workspace/src");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports --fail-on-secrets and --redact on validate/build", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forkcast-sec-"));
+    try {
+      const fakeToken = `ghp_${"A1b2C3d4E5f6".repeat(3)}`;
+      const secretCast = join(dir, "secret.fcast.json");
+      writeFileSync(
+        secretCast,
+        JSON.stringify({
+          version: 1,
+          meta: {
+            title: "Secret Cast",
+            cols: 80,
+            rows: 24,
+            adapter: "bashkit-wasm",
+            createdAt: "2026-12-23T10:00:00.000Z",
+          },
+          initialState: { cwd: "/workspace", env: { TOKEN: fakeToken }, files: {} },
+          checkpoints: [],
+          events: [[0, "o", "hi\r\n"]],
+        }),
+      );
+
+      expect(() =>
+        execFileSync(process.execPath, [cliPath, "validate", secretCast, "--fail-on-secrets"], {
+          stdio: "pipe",
+        }),
+      ).toThrow();
+
+      const badSpec = join(dir, "spec.json");
+      const outPath = join(dir, "out.fcast.json");
+      writeFileSync(
+        badSpec,
+        JSON.stringify({
+          title: "Build Secret",
+          initialState: { cwd: "/workspace", env: { TOKEN: fakeToken }, files: {} },
+          steps: [{ command: "echo hi" }],
+        }),
+      );
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [cliPath, "build", badSpec, "-o", outPath, "--fail-on-secrets"],
+          { stdio: "pipe" },
+        ),
+      ).toThrow();
+
+      // With --redact + --fail-on-secrets it should succeed cleanly
+      execFileSync(
+        process.execPath,
+        [cliPath, "build", badSpec, "-o", outPath, "--redact", "--fail-on-secrets"],
+        { stdio: "pipe" },
+      );
+      const redacted = JSON.parse(readFileSync(outPath, "utf8"));
+      expect(redacted.initialState.env.TOKEN).not.toBe(fakeToken);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

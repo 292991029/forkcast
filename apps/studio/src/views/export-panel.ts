@@ -1,4 +1,9 @@
-import type { ForkCastFile } from "@forkcast/core";
+import {
+  type CastChallenge,
+  type ForkCastFile,
+  redactCastSecrets,
+  scanCastForSecrets,
+} from "@forkcast/core";
 
 function defaultEmbedScriptUrl(): string {
   const base = import.meta.env.BASE_URL ?? "./";
@@ -66,23 +71,30 @@ function buildStandaloneHtml(title: string, scriptUrl: string, compactJson: stri
 `;
 }
 
-export function createExportPanel(cast: ForkCastFile): HTMLElement {
+export interface ExportPanelOptions {
+  onCastUpdated?: (cast: ForkCastFile) => void;
+}
+
+function isLocalEmbedUrl(rawUrl: string): boolean {
+  return /^(file:|https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$))/i.test(rawUrl.trim());
+}
+
+export function createExportPanel(
+  initialCast: ForkCastFile,
+  options?: ExportPanelOptions,
+): HTMLElement {
   const panel = document.createElement("div");
   panel.className = "panel";
 
-  const prettyJson = JSON.stringify(cast, null, 2);
-  const compactJson = JSON.stringify(cast);
-  const filename = `${slugify(cast.meta.title)}.fcast.json`;
-  const compactKb = (new TextEncoder().encode(compactJson).byteLength / 1024).toFixed(1);
-
+  let cast: ForkCastFile = structuredClone(initialCast);
   let mode: "external" | "inline" = "external";
   let scriptUrl = defaultEmbedScriptUrl();
 
   panel.innerHTML = `
     <div class="panel-header">
       <div>
-        <h3 class="panel-title">Export & Embed</h3>
-        <div class="muted">${cast.checkpoints.length} checkpoints · ${cast.events.length} events · ${compactKb} KB compact JSON</div>
+        <h3 class="panel-title">Export &amp; Embed</h3>
+        <div class="muted fc-export-stats"></div>
       </div>
       <div class="row">
         <button type="button" class="btn primary fc-dl-btn"></button>
@@ -90,9 +102,20 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
       </div>
     </div>
 
+    <div class="fc-secret-banner hidden" style="margin-bottom: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.12); color: #fde68a; font-size: 12px;">
+      <div class="row" style="justify-content: space-between; align-items: center;">
+        <strong class="fc-secret-summary"></strong>
+        <button type="button" class="btn fc-redact-btn">🛡 Auto-Redact Secrets</button>
+      </div>
+      <div class="mono fc-secret-list" style="margin-top: 6px; font-size: 11px; white-space: pre-wrap;"></div>
+    </div>
+
     <div class="field">
       <label>Embed Script URL</label>
       <input type="text" class="input mono fc-script-url" />
+      <div class="fc-url-warning hidden" style="margin-top: 4px; font-size: 11px; color: #fcd34d;">
+        Warning: this URL points to localhost or file://. External recipients will not be able to load the player unless you host <code>embed/</code> at a public HTTPS URL.
+      </div>
     </div>
 
     <div class="row" style="margin-bottom: 10px;">
@@ -104,7 +127,41 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
     <pre class="code-block fc-snippet"></pre>
 
     <details style="margin-top: 12px;">
-      <summary class="muted" style="cursor: pointer; font-weight: 600;">Inspect checkpoints & raw .fcast JSON</summary>
+      <summary class="muted" style="cursor: pointer; font-weight: 600;">Edit Metadata, Captions &amp; Challenge</summary>
+      <div style="margin-top: 10px;">
+        <div class="field">
+          <label>Title</label>
+          <input type="text" class="input fc-edit-title" />
+        </div>
+        <div class="field">
+          <label>Challenge Goal (optional)</label>
+          <input type="text" class="input fc-edit-goal" placeholder="Leave blank for no challenge" />
+        </div>
+        <div class="field">
+          <label>Verify Command (exit 0 = solved)</label>
+          <input type="text" class="input mono fc-edit-verify" placeholder="e.g. test -s /workspace/out.txt" />
+        </div>
+        <div class="field">
+          <label>Challenge Hint (optional)</label>
+          <input type="text" class="input fc-edit-hint" />
+        </div>
+        <div class="field">
+          <label>One-click Suggestions (one per line)</label>
+          <textarea class="textarea mono fc-edit-suggestions" rows="2"></textarea>
+        </div>
+        <div class="field">
+          <label>Checkpoint Labels &amp; Captions</label>
+          <div class="fc-edit-cps" style="display: flex; flex-direction: column; gap: 6px;"></div>
+        </div>
+        <div class="row">
+          <button type="button" class="btn primary fc-apply-edits-btn">Apply Edits</button>
+          <span class="muted fc-edit-status"></span>
+        </div>
+      </div>
+    </details>
+
+    <details style="margin-top: 12px;">
+      <summary class="muted" style="cursor: pointer; font-weight: 600;">Inspect checkpoints &amp; raw .fcast JSON</summary>
       <div style="margin-top: 10px;">
         <div class="code-block fc-cp-summary" style="margin-bottom: 10px;"></div>
         <div class="code-block fc-raw-json"></div>
@@ -112,21 +169,51 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
     </details>
   `;
 
+  const statsEl = panel.querySelector<HTMLElement>(".fc-export-stats")!;
+  const secretBannerEl = panel.querySelector<HTMLElement>(".fc-secret-banner")!;
+  const secretSummaryEl = panel.querySelector<HTMLElement>(".fc-secret-summary")!;
+  const secretListEl = panel.querySelector<HTMLElement>(".fc-secret-list")!;
+  const redactBtn = panel.querySelector<HTMLButtonElement>(".fc-redact-btn")!;
   const scriptUrlInput = panel.querySelector<HTMLInputElement>(".fc-script-url")!;
+  const urlWarningEl = panel.querySelector<HTMLElement>(".fc-url-warning")!;
   const snippetEl = panel.querySelector<HTMLElement>(".fc-snippet")!;
   const extBtn = panel.querySelector<HTMLButtonElement>(".fc-mode-ext")!;
   const inlineBtn = panel.querySelector<HTMLButtonElement>(".fc-mode-inline")!;
   const copyBtn = panel.querySelector<HTMLButtonElement>(".fc-copy-btn")!;
   const dlBtn = panel.querySelector<HTMLButtonElement>(".fc-dl-btn")!;
   const dlHtmlBtn = panel.querySelector<HTMLButtonElement>(".fc-dl-html-btn")!;
+  const editTitleEl = panel.querySelector<HTMLInputElement>(".fc-edit-title")!;
+  const editGoalEl = panel.querySelector<HTMLInputElement>(".fc-edit-goal")!;
+  const editVerifyEl = panel.querySelector<HTMLInputElement>(".fc-edit-verify")!;
+  const editHintEl = panel.querySelector<HTMLInputElement>(".fc-edit-hint")!;
+  const editSuggestionsEl = panel.querySelector<HTMLTextAreaElement>(".fc-edit-suggestions")!;
+  const editCpsEl = panel.querySelector<HTMLElement>(".fc-edit-cps")!;
+  const applyEditsBtn = panel.querySelector<HTMLButtonElement>(".fc-apply-edits-btn")!;
+  const editStatusEl = panel.querySelector<HTMLElement>(".fc-edit-status")!;
   const cpSummaryEl = panel.querySelector<HTMLElement>(".fc-cp-summary")!;
   const rawJsonEl = panel.querySelector<HTMLElement>(".fc-raw-json")!;
 
-  dlBtn.textContent = `↓ Download ${filename}`;
   scriptUrlInput.value = scriptUrl;
+
+  let compactJson = "";
+  let prettyJson = "";
+  let filename = "";
+
+  const confirmSecretsSafe = (action: string): boolean => {
+    const findings = scanCastForSecrets(cast);
+    if (findings.length === 0) return true;
+    const preview = findings
+      .slice(0, 6)
+      .map((f) => `- ${f.kind} (${f.location}): ${f.preview}`)
+      .join("\n");
+    return window.confirm(
+      `Possible sensitive data detected before ${action}:\n\n${preview}\n\nContinue anyway?`,
+    );
+  };
 
   const renderSnippet = () => {
     const cleanUrl = scriptUrl.trim() || defaultEmbedScriptUrl();
+    urlWarningEl.classList.toggle("hidden", !isLocalEmbedUrl(cleanUrl));
     if (mode === "external") {
       snippetEl.textContent =
         `<script type="module" src="${cleanUrl}"></script>\n` +
@@ -142,20 +229,139 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
     inlineBtn.classList.toggle("primary", mode === "inline");
   };
 
-  cpSummaryEl.textContent =
-    cast.checkpoints.length === 0
-      ? "(no checkpoints recorded)"
-      : cast.checkpoints
-          .map((cp) => {
-            const setKeys = Object.keys(cp.fsDiff.set);
-            const delKeys = cp.fsDiff.delete;
-            const label = cp.label ? ` [${cp.label}]` : "";
-            return `${cp.id} @ ${cp.timeSec.toFixed(2)}s${label}: $ ${cp.command}  (exit ${cp.exitCode}, +${setKeys.length}/-${delKeys.length} files)`;
-          })
-          .join("\n");
+  const renderEditForm = () => {
+    editTitleEl.value = cast.meta.title;
+    editGoalEl.value = cast.meta.challenge?.goal ?? "";
+    editVerifyEl.value = cast.meta.challenge?.verify ?? "";
+    editHintEl.value = cast.meta.challenge?.hint ?? "";
+    editSuggestionsEl.value = (cast.meta.suggestions ?? []).join("\n");
+    editCpsEl.replaceChildren();
+    if (cast.checkpoints.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "(no checkpoints in this recording)";
+      editCpsEl.appendChild(empty);
+      return;
+    }
+    cast.checkpoints.forEach((cp, idx) => {
+      const row = document.createElement("div");
+      row.className = "fc-cp-edit-row";
+      row.dataset.cpIdx = String(idx);
 
-  rawJsonEl.textContent = prettyJson;
-  renderSnippet();
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.className = "input fc-cp-label";
+      labelInput.placeholder = `Step ${idx + 1} label`;
+      labelInput.value = cp.label ?? "";
+
+      const captionInput = document.createElement("input");
+      captionInput.type = "text";
+      captionInput.className = "input fc-cp-caption";
+      captionInput.placeholder = `Narration caption (${cp.timeSec.toFixed(1)}s)`;
+      captionInput.value = cp.caption ?? "";
+
+      row.append(labelInput, captionInput);
+      editCpsEl.appendChild(row);
+    });
+  };
+
+  const refreshAll = (notify = false) => {
+    prettyJson = JSON.stringify(cast, null, 2);
+    compactJson = JSON.stringify(cast);
+    filename = `${slugify(cast.meta.title)}.fcast.json`;
+    const compactKb = (new TextEncoder().encode(compactJson).byteLength / 1024).toFixed(1);
+
+    statsEl.textContent = `${cast.checkpoints.length} checkpoints · ${cast.events.length} events · ${compactKb} KB compact JSON`;
+    dlBtn.textContent = `↓ Download ${filename}`;
+
+    const findings = scanCastForSecrets(cast);
+    if (findings.length > 0) {
+      secretBannerEl.classList.remove("hidden");
+      secretSummaryEl.textContent = `⚠ Possible sensitive data detected (${findings.length})`;
+      secretListEl.textContent = findings
+        .slice(0, 6)
+        .map((f) => `- ${f.kind} (${f.location}): ${f.preview}`)
+        .join("\n");
+    } else {
+      secretBannerEl.classList.add("hidden");
+    }
+
+    cpSummaryEl.textContent =
+      cast.checkpoints.length === 0
+        ? "(no checkpoints recorded)"
+        : cast.checkpoints
+            .map((cp) => {
+              const setKeys = Object.keys(cp.fsDiff.set);
+              const delKeys = cp.fsDiff.delete;
+              const label = cp.label ? ` [${cp.label}]` : "";
+              return `${cp.id} @ ${cp.timeSec.toFixed(2)}s${label}: $ ${cp.command}  (exit ${cp.exitCode}, +${setKeys.length}/-${delKeys.length} files)`;
+            })
+            .join("\n");
+
+    rawJsonEl.textContent = prettyJson;
+    renderSnippet();
+    if (notify) {
+      options?.onCastUpdated?.(cast);
+    }
+  };
+
+  renderEditForm();
+  refreshAll(false);
+
+  redactBtn.addEventListener("click", () => {
+    const res = redactCastSecrets(cast);
+    cast = res.cast;
+    editStatusEl.textContent = `Redacted ${res.redactedCount} secret value(s).`;
+    renderEditForm();
+    refreshAll(true);
+  });
+
+  applyEditsBtn.addEventListener("click", () => {
+    const nextTitle = editTitleEl.value.trim();
+    if (!nextTitle) {
+      editStatusEl.textContent = "Title cannot be empty.";
+      return;
+    }
+    const goal = editGoalEl.value.trim();
+    const verify = editVerifyEl.value.trim();
+    const hint = editHintEl.value.trim();
+    let challenge: CastChallenge | undefined;
+    if (goal || verify) {
+      if (!goal || !verify) {
+        editStatusEl.textContent = "Provide both Challenge Goal and Verify Command.";
+        return;
+      }
+      challenge = { goal, verify, ...(hint ? { hint } : {}) };
+    }
+    const suggestions = editSuggestionsEl.value
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .slice(0, 20);
+
+    const updatedCheckpoints = cast.checkpoints.map((cp, idx) => {
+      const row = editCpsEl.querySelector<HTMLElement>(`[data-cp-idx="${idx}"]`);
+      const nextLabel = row?.querySelector<HTMLInputElement>(".fc-cp-label")?.value.trim() ?? "";
+      const nextCaption =
+        row?.querySelector<HTMLInputElement>(".fc-cp-caption")?.value.trim() ?? "";
+      const nextCp = { ...cp };
+      if (nextLabel) nextCp.label = nextLabel;
+      else delete nextCp.label;
+      if (nextCaption) nextCp.caption = nextCaption;
+      else delete nextCp.caption;
+      return nextCp;
+    });
+
+    const nextMeta = { ...cast.meta, title: nextTitle };
+    if (challenge) nextMeta.challenge = challenge;
+    else delete nextMeta.challenge;
+    if (suggestions.length > 0) nextMeta.suggestions = suggestions;
+    else delete nextMeta.suggestions;
+
+    cast = { ...cast, meta: nextMeta, checkpoints: updatedCheckpoints };
+    editStatusEl.textContent = "Updated!";
+    refreshAll(true);
+  });
 
   scriptUrlInput.addEventListener("input", () => {
     scriptUrl = scriptUrlInput.value;
@@ -169,13 +375,18 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
     mode = "inline";
     renderSnippet();
   });
-  dlBtn.addEventListener("click", () => triggerDownload(filename, `${prettyJson}\n`));
+  dlBtn.addEventListener("click", () => {
+    if (!confirmSecretsSafe("downloading .fcast.json")) return;
+    triggerDownload(filename, `${prettyJson}\n`);
+  });
   dlHtmlBtn.addEventListener("click", () => {
+    if (!confirmSecretsSafe("downloading .html")) return;
     const cleanUrl = scriptUrl.trim() || defaultEmbedScriptUrl();
     const html = buildStandaloneHtml(cast.meta.title, cleanUrl, compactJson);
     triggerDownload(`${slugify(cast.meta.title)}.html`, html, "text/html;charset=utf-8");
   });
   copyBtn.addEventListener("click", async () => {
+    if (mode === "inline" && !confirmSecretsSafe("copying inline HTML snippet")) return;
     try {
       await navigator.clipboard.writeText(snippetEl.textContent ?? "");
       copyBtn.textContent = "Copied!";

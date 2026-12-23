@@ -59,11 +59,11 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 - **顶部 `🎯` 随堂挑战横条**：点击 **`✓ Check Solution`** 在隔离临时实例里校验你的改动，绝不打乱正在操作的终端或 `vi` 画面。
 - **控制栏 `🔗` 分享按钮**：复制包含当前时间点与接管状态的直达链接（如 `?demo=script-debug&t=9.5&takeover=1`）。
 
-### ② Live Recorder（实时录制 & 导入 `.cast`）
-1. 在左侧编辑初始 `/workspace` 文件与标题。
-2. 点击 **`● Start Recording`**，在终端里敲完演示命令（每次回车自动记录文件系统 Diff Checkpoint）。
-3. 点击 **`■ Stop & Preview`**，立刻试播、试接管，并在下方 Export 面板下载 `.fcast.json` 或复制嵌入代码。
-4. 已有 `asciinema` v2 录像？直接点 **`↑ Import .cast`** 选文件，会自动挂载当前左侧 `/workspace` 初始文件并升级为可接管版。
+### ② Live Recorder（实时录制、导入 `.cast` 与打开已有 `.fcast`）
+1. 在左侧上传文件 / 文件夹（支持直接拖拽本地文件到面板，单文件上限 2 MiB）或编辑初始 `/workspace` 文件与标题。
+2. 点击 **`● Start Recording`**，在终端里敲完演示命令（Command 与 Full PTY 双模式都会在回车 / `Ctrl+C`/`D` / 退出全屏时自动记录检查点）。
+3. 点击 **`■ Stop & Preview`**，立刻试播、试接管，并在下方 Export 面板下载 `.fcast.json` / `.html` 或复制嵌入代码。
+4. 已有 `asciinema` v2 录像？点 **`↑ Import .cast`** 挂载初始 `/workspace` 并升级为可接管版。想修改已有 `.fcast` 的标题、解说词、`challenge` 或脱敏密钥？点 **`↑ Open .fcast`** 直接编辑并重新导出。
 
 ### ③ Script-to-Cast（声明式脚本生成）
 填写初始文件和有序命令步骤，点击 **`⚙ Generate Cast`**，由沙盒自动跑出零错别字的 `.fcast.json`，直接预览与导出。
@@ -88,7 +88,7 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 </fork-cast>
 ```
 
-> Studio 下方的 **Export & Embed** 面板支持切换两种代码并复制。`forkcast-player.js` 首包约 **96 KB gzip**。初始回放不下载 WASM，悬停、聚焦接管按钮或实际接管时才会加载运行时。
+> Studio 下方的 **Export & Embed** 面板支持切换两种代码、检测并一键脱敏密钥（**Auto-Redact Secrets**）、提示 `localhost` / `file://` 导出地址风险，以及二次编辑元数据与每步 `caption`。首屏核心包 `forkcast-player.js` + `core-runtime` 合计约 **98.5 KB gzip**（`< 100 KB gzip`）；初始回放不下载 WASM，仅在开启 `allow-export-submission` 或接管时按需加载对应模块，且同页多个实例共享同一个默认 Worker 适配器。
 
 ### `<fork-cast>` 属性与事件速查
 
@@ -100,9 +100,13 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 | `autoplay` | `"true"` / `"false"` | `"false"` | 加载后自动播放 |
 | `start-at` | 数字秒数 | — | 直接跳到指定秒数 |
 | `auto-takeover` | `"true"` / `"false"` | `"false"` | 加载后直接进入接管模式 |
+| `prefetch` | `"viewport"` | — | 进入视口空闲时静默预热 WASM |
+| `allow-export-submission` | `"true"` / `"false"` | `"false"` | 启用轻量分支录制与 **`↓ Export Submission`** 按钮，导出可直接交给 `forkcast-grade` 的提交包 |
 
 - **Studio URL 直达参数**：`?demo=<id>&t=<秒数>&takeover=1`
-- **自定义事件**：点击 `🔗` 时派发可取消的 `forkcast-share`（`detail: { timeSec, takeover }`），宿主站点可 `preventDefault()` 自定义分享链接格式。
+- **自定义事件**：
+  - 点击 `🔗` 时派发可取消的 `forkcast-share`（`detail: { timeSec, takeover }`），宿主站点可 `preventDefault()` 自定义分享链接格式。
+  - 点击 `↓ Export Submission` 时派发可取消的 `forkcast-submission`（`detail: { cast }`），宿主平台可拦截上传到后端或保留默认本地下载。
 
 ---
 
@@ -127,14 +131,14 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 在项目内可直接用 `node packages/core/bin/forkcast.mjs`（发布到 npm 后即为 `npx forkcast`）：
 
 ```powershell
-# 1. 根据脚本 JSON 生成录像，并在 --check 模式下校验每步退出码
-node packages/core/bin/forkcast.mjs build spec.json -o demo.fcast.json --check
+# 1. 根据脚本 JSON 生成录像，在 --check 模式下校验退出码，并可选自动脱敏/拦截敏感信息
+node packages/core/bin/forkcast.mjs build spec.json -o demo.fcast.json --check --redact --fail-on-secrets
 
-# 2. 校验 .fcast.json 格式是否合法
-node packages/core/bin/forkcast.mjs validate demo.fcast.json
+# 2. 校验 .fcast.json 格式是否合法（并扫描潜在密钥）
+node packages/core/bin/forkcast.mjs validate demo.fcast.json --fail-on-secrets
 
-# 3. 将存量 asciinema v2 .cast 转为 .fcast.json
-node packages/core/bin/forkcast.mjs import-cast session.cast -o demo.fcast.json --title "My Demo"
+# 3. 将存量 asciinema v2 .cast 转为 .fcast.json（支持 --redact 自动打码）
+node packages/core/bin/forkcast.mjs import-cast session.cast -o demo.fcast.json --title "My Demo" --redact
 ```
 
 在 `spec.json` 的某个 step 中可加 `"expectExitCode": 1` 来放行预期会报错的演示步骤（例如复现 Bug）。

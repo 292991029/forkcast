@@ -262,15 +262,142 @@ function walkWorkspaceVfs(
   return { files, dirs };
 }
 
+const MISSING_COMMON_CMD_RE =
+  /(?:^|[\r\n])(?:bash:\s*)?(?:line \d+:\s*)?(python3?|pip3?|node|npm|npx|pnpm|git|docker|kubectl|curl|wget|ssh|cargo|go|rustc):\s*command not found/i;
+
+export function formatSandboxError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  const protocol = (globalThis as { location?: { protocol?: string } }).location?.protocol;
+  if (protocol === "file:" && /fetch|cors|network|failed to load|url/i.test(msg)) {
+    return `${msg} — Local file:// pages block WASM/ES module loading. Serve this folder over HTTP/HTTPS (for example: npx serve).`;
+  }
+  if (
+    /wasm-unsafe-eval|content security policy|\bcsp\b|unsafe-eval|compile\(|instantiate\(/i.test(
+      msg,
+    )
+  ) {
+    return `${msg} — WebAssembly execution appears blocked by Content Security Policy (CSP). Ask the site host to allow 'wasm-unsafe-eval' in script-src.`;
+  }
+  if (/failed to fetch|networkerror|cors|http\s*404|404\b/i.test(msg)) {
+    return `${msg} — Could not fetch the WASM sandbox assets. Check your network/CORS policy or host the embed/ directory on the same origin.`;
+  }
+  return msg;
+}
+
+export function appendMissingCommandHint(
+  text: string,
+  customBuiltins?: Record<string, PluginBuiltin>,
+): string {
+  if (!text) return text;
+  const match = MISSING_COMMON_CMD_RE.exec(text);
+  if (!match) return text;
+  const cmd = match[1].toLowerCase();
+  if (customBuiltins && Object.keys(customBuiltins).some((k) => k.toLowerCase() === cmd)) {
+    return text;
+  }
+  const sep = text.endsWith("\n") ? "" : "\r\n";
+  return `${text}${sep}\x1b[2m[forkcast] '${match[1]}' is not built into the offline POSIX WASM sandbox (available: bash, jq, awk, sed, grep, find, vi, less).\x1b[0m\r\n`;
+}
+
 let cachedDefaultModulePromise: Promise<BashkitModuleLike> | null = null;
+
+function formatMb(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+function wrapWasmProgressResponse(res: Response, onProgress: (status: string) => void): Response {
+  if (!res.ok || !res.body) return res;
+  const contentLength = Number(res.headers.get("content-length") || 0);
+  const contentType = res.headers.get("content-type");
+  const reader = res.body.getReader();
+  let loaded = 0;
+  let lastReport = 0;
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          onProgress("Compiling WASM sandbox…");
+          controller.close();
+          return;
+        }
+        loaded += value.byteLength;
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (now - lastReport >= 120) {
+          lastReport = now;
+          if (contentLength > 0 && loaded <= contentLength) {
+            const pct = Math.min(99, Math.round((loaded / contentLength) * 100));
+            onProgress(`Downloading WASM sandbox… ${pct}% (${formatMb(loaded)} MB)`);
+          } else {
+            onProgress(`Downloading WASM sandbox… ${formatMb(loaded)} MB`);
+          }
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+
+  const headers = new Headers(res.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  if (contentType) {
+    headers.set("content-type", contentType);
+  }
+  return new Response(stream, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
 
 async function loadBashkitModule(
   wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module,
+  onProgress?: (status: string) => void,
 ): Promise<BashkitModuleLike> {
   if (!cachedDefaultModulePromise) {
     cachedDefaultModulePromise = (async () => {
       const mod = (await import("@everruns/bashkit-wasm")) as unknown as BashkitModuleLike;
-      await mod.initBashkit(wasmInput);
+      const canWrapFetch =
+        (wasmInput === undefined || typeof wasmInput === "string" || wasmInput instanceof URL) &&
+        typeof onProgress === "function" &&
+        typeof globalThis.fetch === "function";
+
+      if (!canWrapFetch) {
+        await mod.initBashkit(wasmInput);
+        return mod;
+      }
+
+      const originalFetch = globalThis.fetch;
+      let restored = false;
+      const restoreFetch = () => {
+        if (!restored) {
+          restored = true;
+          globalThis.fetch = originalFetch;
+        }
+      };
+
+      globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const urlStr =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!/\.wasm(?:$|\?)/i.test(urlStr)) {
+          return originalFetch(input, init);
+        }
+        restoreFetch();
+        const res = await originalFetch(input, init);
+        return wrapWasmProgressResponse(res, onProgress);
+      };
+
+      try {
+        await mod.initBashkit(wasmInput);
+      } finally {
+        restoreFetch();
+      }
       return mod;
     })().catch((err) => {
       cachedDefaultModulePromise = null;
@@ -343,7 +470,9 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     if (this.module) return;
     if (!this.modulePromise) {
       onProgress?.("Loading Bashkit WASM runtime…");
-      const loader = this.customLoader ? this.customLoader() : loadBashkitModule(this.wasmInput);
+      const loader = this.customLoader
+        ? this.customLoader()
+        : loadBashkitModule(this.wasmInput, onProgress);
       this.modulePromise = loader
         .then((mod) => {
           this.module = mod;
@@ -462,7 +591,8 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         }
 
         const stdoutTrunc = truncateOutput(res.stdout ?? "", this.maxOutputBytes);
-        const stderrTrunc = truncateOutput(res.stderr ?? "", this.maxOutputBytes);
+        const stderrWithHint = appendMissingCommandHint(res.stderr ?? "", this.customBuiltins);
+        const stderrTrunc = truncateOutput(stderrWithHint, this.maxOutputBytes);
         if (commandMayMutateEnv(command)) {
           const meta = await readCwdAndEnv();
           currentCwd = meta.cwd;
@@ -600,8 +730,11 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         }
         const prefix = firstSend && !data ? initialOutput : "";
         firstSend = false;
+        const outputText = term.isAlternateScreen()
+          ? rawParsed.text
+          : appendMissingCommandHint(rawParsed.text, this.customBuiltins);
         return {
-          output: prefix + rawParsed.text,
+          output: prefix + outputText,
           exited: status.status === "exited",
           exitCode: status.status === "exited" ? status.exitCode : undefined,
           cwd: lastCwd,
