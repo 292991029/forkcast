@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ForkCastFile } from "../src/schema.js";
 import {
+  applyDirsDiff,
   applyFsDiff,
+  diffDirs,
   diffFiles,
   normalizePath,
   reconstructStateAt,
@@ -124,5 +126,49 @@ describe("reconstructStateAt", () => {
       expect(r.state.env).toEqual({ STEP: "2" });
       expect(r.state.files).toEqual({ "/workspace/a.txt": "one" });
     }
+  });
+
+  it("diffs and folds optional empty directories across checkpoints", () => {
+    const dd = diffDirs(["/workspace/old"], ["/workspace/empty", "/workspace/nested/sub"]);
+    expect(dd).toEqual({
+      add: ["/workspace/empty", "/workspace/nested/sub"],
+      delete: ["/workspace/old"],
+    });
+    expect(applyDirsDiff(["/workspace/old"], dd)).toEqual([
+      "/workspace/empty",
+      "/workspace/nested/sub",
+    ]);
+
+    const withDirs: ForkCastFile = {
+      ...cast,
+      initialState: {
+        ...cast.initialState,
+        dirs: ["/workspace/seed-dir"],
+      },
+      checkpoints: [
+        {
+          ...cast.checkpoints[0],
+          fsDiff: {
+            ...cast.checkpoints[0].fsDiff,
+            dirs: { add: ["/workspace/empty"], delete: [] },
+          },
+        },
+        {
+          ...cast.checkpoints[1],
+          fsDiff: {
+            ...cast.checkpoints[1].fsDiff,
+            dirs: { add: [], delete: ["/workspace/seed-dir"] },
+          },
+        },
+      ],
+    };
+
+    expect(reconstructStateAt(withDirs, 2.5).state.dirs).toEqual([
+      "/workspace/empty",
+      "/workspace/seed-dir",
+    ]);
+    expect(reconstructStateAt(withDirs, 5.5).state.dirs).toEqual([
+      "/workspace/empty",
+    ]);
   });
 });

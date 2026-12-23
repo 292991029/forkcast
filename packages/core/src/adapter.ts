@@ -12,6 +12,19 @@ export interface ExecResult {
   timedOut?: boolean;
 }
 
+export interface PtyOutput {
+  output: string;
+  exited: boolean;
+  exitCode?: number;
+}
+
+export interface PtySession {
+  send(data: string): Promise<PtyOutput>;
+  resize(cols: number, rows: number): void;
+  isAlternateScreen(): boolean;
+  dispose(): void;
+}
+
 export interface SandboxSession {
   execute(command: string): Promise<ExecResult>;
   getState(): Promise<SandboxState>;
@@ -22,7 +35,12 @@ export interface SandboxSession {
 export interface SandboxAdapter {
   readonly id: string;
   init(onProgress?: (status: string) => void): Promise<void>;
+  prefetch?(): Promise<void>;
   createSession(initialState: SandboxState): Promise<SandboxSession>;
+  createPtySession?(
+    initialState: SandboxState,
+    size: { cols: number; rows: number }
+  ): Promise<PtySession>;
 }
 
 const UNSUPPORTED_TUI_COMMANDS = new Set([

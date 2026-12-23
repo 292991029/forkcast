@@ -198,4 +198,93 @@ describe("PlayerController", () => {
     expect(ctrl.state.mode).toBe("LIVE_TAKEOVER");
     expect(ctrl.state.errorMessage).toBeNull();
   });
+
+  it("cancels stale takeOver() when returnToCast() or load() happens mid-init", async () => {
+    const sink = makeMockSink();
+    let resolveInit!: () => void;
+    const disposeSpy = vi.fn();
+    const adapter: SandboxAdapter = {
+      id: "slow",
+      init: () =>
+        new Promise<void>((res) => {
+          resolveInit = res;
+        }),
+      createSession: vi.fn(async (s) => ({
+        execute: vi.fn(async () => ({
+          stdout: "",
+          stderr: "",
+          exitCode: 0,
+          cwd: s.cwd,
+          env: s.env,
+        })),
+        getState: vi.fn(async () => s),
+        listDir: vi.fn(async () => []),
+        dispose: disposeSpy,
+      })),
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    const p = ctrl.takeOver();
+    expect(ctrl.state.mode).toBe("LOADING_SANDBOX");
+
+    // User cancels before init finishes
+    ctrl.returnToCast();
+    expect(ctrl.state.mode).toBe("PAUSED");
+
+    resolveInit();
+    await p;
+    expect(ctrl.state.mode).toBe("PAUSED");
+    expect(adapter.createSession).not.toHaveBeenCalled();
+  });
+
+  it("supports native PtySession takeover, runInTakeOver(), and auto exit", async () => {
+    const sink = makeMockSink();
+    const ptyDispose = vi.fn();
+    const sent: string[] = [];
+    const adapter: SandboxAdapter = {
+      id: "pty-mock",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn(async (data: string) => {
+          sent.push(data);
+          if (data === "") return { output: "$ ", exited: false };
+          if (data.trim() === "exit") return { output: "logout\r\n", exited: true, exitCode: 0 };
+          return { output: `pty:${data}\r\n$ `, exited: false };
+        }),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        dispose: ptyDispose,
+      })),
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    await ctrl.runInTakeOver("ls");
+    expect(ctrl.state.mode).toBe("LIVE_TAKEOVER");
+    expect(ctrl.state.isPtyMode).toBe(true);
+    expect(sent).toEqual(["", "ls\r"]);
+    expect(sink.output).toContain("pty:ls");
+
+    await ctrl.handleTerminalInput("exit\r");
+    expect(ctrl.state.mode).toBe("PAUSED");
+    expect(ptyDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a poster frame in IDLE and replays from 0:00 on play()", () => {
+    const sink = makeMockSink();
+    const { adapter } = makeMockAdapter();
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast(), { posterTimeSec: "auto" });
+
+    expect(ctrl.state.mode).toBe("IDLE");
+    expect(ctrl.state.hasPoster).toBe(true);
+    expect(sink.output).toContain("echo v1 > app.txt");
+
+    ctrl.play();
+    expect(ctrl.state.mode).toBe("PLAYING");
+    expect(ctrl.state.hasPoster).toBe(false);
+    expect(ctrl.state.currentTime).toBe(0);
+  });
 });

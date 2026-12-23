@@ -65,7 +65,7 @@ function formatClock(sec: number): string {
 
 export class ForkCastElement extends HTMLElement {
   static get observedAttributes(): string[] {
-    return ["src", "autoplay", "theme"];
+    return ["src", "autoplay", "theme", "poster"];
   }
 
   private readonly shadow: ShadowRoot;
@@ -74,6 +74,7 @@ export class ForkCastElement extends HTMLElement {
   private adapter: SandboxAdapter = new BashkitWasmAdapter();
   private currentCast: ForkCastFile | null = null;
   private mounted = false;
+  private fetchAbort: AbortController | null = null;
 
   // DOM refs
   private titleEl!: HTMLElement;
@@ -83,6 +84,9 @@ export class ForkCastElement extends HTMLElement {
   private bannerTextEl!: HTMLElement;
   private bannerRetryBtn!: HTMLButtonElement;
   private termHostEl!: HTMLElement;
+  private posterOverlayEl!: HTMLElement;
+  private posterPlayBtn!: HTMLButtonElement;
+  private posterTakeOverBtn!: HTMLButtonElement;
   private errorPanelEl!: HTMLElement;
   private playBtn!: HTMLButtonElement;
   private timeEl!: HTMLElement;
@@ -125,6 +129,8 @@ export class ForkCastElement extends HTMLElement {
 
   disconnectedCallback(): void {
     this.mounted = false;
+    this.fetchAbort?.abort();
+    this.fetchAbort = null;
     this.controller?.dispose();
     this.controller = null;
     this.term?.dispose();
@@ -137,6 +143,8 @@ export class ForkCastElement extends HTMLElement {
       void this.loadFromUrl(newVal);
     } else if (name === "theme") {
       this.applyTheme();
+    } else if (name === "poster" && this.currentCast) {
+      this.activateCast(this.currentCast);
     }
   }
 
@@ -148,6 +156,8 @@ export class ForkCastElement extends HTMLElement {
   }
 
   load(cast: ForkCastFile): void {
+    this.fetchAbort?.abort();
+    this.fetchAbort = null;
     const validated = validateCast(cast);
     if (!validated.ok) {
       this.showFatalError(`Invalid .fcast recording:\n${validated.errors.join("\n")}`);
@@ -169,6 +179,10 @@ export class ForkCastElement extends HTMLElement {
 
   takeOver(): Promise<void> {
     return this.controller ? this.controller.takeOver() : Promise.resolve();
+  }
+
+  runInTakeOver(command: string): Promise<void> {
+    return this.controller ? this.controller.runInTakeOver(command) : Promise.resolve();
   }
 
   resetFrame(): Promise<void> {
@@ -209,6 +223,13 @@ export class ForkCastElement extends HTMLElement {
       </div>
       <div class="fc-terminal-wrap">
         <div class="fc-term-host"></div>
+        <div class="fc-poster-overlay fc-hidden">
+          <div class="fc-poster-actions">
+            <button type="button" class="fc-poster-btn fc-poster-play">▶ Play Replay</button>
+            <button type="button" class="fc-poster-btn takeover fc-poster-takeover">⚡ Take Over Here</button>
+          </div>
+          <span class="fc-poster-hint">Space: play/pause · ←/→: seek · T: take over in live WASM PTY</span>
+        </div>
         <div class="fc-error-panel fc-hidden"></div>
       </div>
       <div class="fc-controls">
@@ -238,6 +259,9 @@ export class ForkCastElement extends HTMLElement {
     this.bannerTextEl = shell.querySelector(".fc-banner-text")!;
     this.bannerRetryBtn = shell.querySelector(".fc-banner-retry")!;
     this.termHostEl = shell.querySelector(".fc-term-host")!;
+    this.posterOverlayEl = shell.querySelector(".fc-poster-overlay")!;
+    this.posterPlayBtn = shell.querySelector(".fc-poster-play")!;
+    this.posterTakeOverBtn = shell.querySelector(".fc-poster-takeover")!;
     this.errorPanelEl = shell.querySelector(".fc-error-panel")!;
     this.playBtn = shell.querySelector(".fc-play")!;
     this.timeEl = shell.querySelector(".fc-time")!;
@@ -264,10 +288,43 @@ export class ForkCastElement extends HTMLElement {
       this.controller.setSpeed(next);
     });
 
+    const triggerPrefetch = () => {
+      void this.adapter.prefetch?.();
+    };
+    this.takeOverBtn.addEventListener("pointerenter", triggerPrefetch);
+    this.takeOverBtn.addEventListener("focus", triggerPrefetch);
+    this.posterTakeOverBtn.addEventListener("pointerenter", triggerPrefetch);
+    this.posterTakeOverBtn.addEventListener("focus", triggerPrefetch);
+
     this.takeOverBtn.addEventListener("click", () => void this.controller?.takeOver());
+    this.posterPlayBtn.addEventListener("click", () => this.controller?.play());
+    this.posterTakeOverBtn.addEventListener("click", () => void this.controller?.takeOver());
     this.bannerRetryBtn.addEventListener("click", () => void this.controller?.takeOver());
     this.resetFrameBtn.addEventListener("click", () => void this.controller?.resetFrame());
     this.returnBtn.addEventListener("click", () => this.controller?.returnToCast());
+
+    shell.tabIndex = 0;
+    shell.addEventListener("keydown", (ev) => {
+      const state = this.controller?.state;
+      if (!state || state.mode === "LIVE_TAKEOVER" || state.mode === "LOADING_SANDBOX") return;
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+
+      if (ev.key === " ") {
+        ev.preventDefault();
+        if (state.mode === "PLAYING") this.controller?.pause();
+        else this.controller?.play();
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        this.controller?.seek(Math.max(0, state.currentTime - 3));
+      } else if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        this.controller?.seek(Math.min(state.duration, state.currentTime + 3));
+      } else if (ev.key === "t" || ev.key === "T") {
+        ev.preventDefault();
+        void this.controller?.takeOver();
+      }
+    });
 
     this.timelineEl.addEventListener("click", (ev) => {
       if (!this.controller || !this.currentCast) return;
@@ -313,14 +370,20 @@ export class ForkCastElement extends HTMLElement {
   }
 
   private async loadFromUrl(url: string): Promise<void> {
+    this.fetchAbort?.abort();
+    const controller = new AbortController();
+    this.fetchAbort = controller;
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status} fetching ${url}`);
       }
       const text = await res.text();
+      if (controller.signal.aborted) return;
       this.loadFromJsonText(text);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.showFatalError(`Failed to load recording from "${url}": ${msg}`);
     }
@@ -366,10 +429,19 @@ export class ForkCastElement extends HTMLElement {
     this.controller = new PlayerController(sink, this.adapter, (snapshot) =>
       this.renderState(snapshot)
     );
-    this.controller.load(cast);
+    const posterAttr = this.getAttribute("poster");
+    const autoplay = this.getAttribute("autoplay") === "true";
+    let posterTimeSec: number | "auto" | null = "auto";
+    if (autoplay || posterAttr === "none" || posterAttr === "false") {
+      posterTimeSec = null;
+    } else if (posterAttr && posterAttr !== "auto") {
+      const parsed = Number(posterAttr);
+      posterTimeSec = Number.isFinite(parsed) && parsed >= 0 ? parsed : "auto";
+    }
+    this.controller.load(cast, { posterTimeSec });
     this.renderCheckpointDots(cast);
 
-    if (this.getAttribute("autoplay") === "true") {
+    if (autoplay) {
       this.controller.play();
     }
   }
@@ -418,10 +490,12 @@ export class ForkCastElement extends HTMLElement {
 
     this.badgeEl.className = `fc-badge ${isLive ? "live" : isLoading ? "loading" : "replay"}`;
     this.badgeTextEl.textContent = isLive
-      ? `LIVE WASM · ${snap.cwd}`
+      ? `LIVE ${snap.isPtyMode ? "PTY" : "WASM"} · ${snap.cwd}`
       : isLoading
         ? "LOADING WASM"
         : "REPLAY";
+
+    this.posterOverlayEl.classList.toggle("fc-hidden", !snap.hasPoster);
 
     if (snap.errorMessage) {
       this.bannerEl.hidden = false;
@@ -437,7 +511,7 @@ export class ForkCastElement extends HTMLElement {
       this.bannerRetryBtn.classList.add("fc-hidden");
     } else if (isLoading && snap.loadingMessage) {
       this.bannerEl.hidden = false;
-      this.bannerEl.className = "fc-banner info";
+      this.bannerEl.className = "fc-banner loading";
       this.bannerTextEl.textContent = snap.loadingMessage;
       this.bannerRetryBtn.classList.add("fc-hidden");
     } else {

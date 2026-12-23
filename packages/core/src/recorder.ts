@@ -5,7 +5,7 @@ import type {
   ForkCastFile,
   SandboxState,
 } from "./schema.js";
-import { diffFiles, normalizePath } from "./state.js";
+import { diffDirs, diffFiles, normalizePath } from "./state.js";
 
 export interface RecorderOptions {
   title: string;
@@ -29,11 +29,15 @@ export function normalizeNewlines(text: string): string {
 }
 
 function cloneState(state: SandboxState): SandboxState {
-  return {
+  const base: SandboxState = {
     cwd: normalizePath(state.cwd),
     env: { ...state.env },
     files: structuredClone(state.files),
   };
+  if (state.dirs !== undefined) {
+    base.dirs = [...state.dirs].map(normalizePath).sort();
+  }
+  return base;
 }
 
 export class CastRecorder {
@@ -83,6 +87,12 @@ export class CastRecorder {
     const timeSec = this.nextTimestamp();
     const clonedNext = cloneState(nextState);
     const fsDiff = diffFiles(this.lastState.files, clonedNext.files);
+    if (this.lastState.dirs !== undefined || clonedNext.dirs !== undefined) {
+      const dd = diffDirs(this.lastState.dirs ?? [], clonedNext.dirs ?? []);
+      if (dd.add.length > 0 || dd.delete.length > 0) {
+        fsDiff.dirs = dd;
+      }
+    }
     const id = `cp-${this.checkpoints.length + 1}`;
     const checkpoint: Checkpoint = {
       id,
@@ -124,6 +134,9 @@ export class CastRecorder {
         fsDiff: {
           set: structuredClone(cp.fsDiff.set),
           delete: [...cp.fsDiff.delete],
+          ...(cp.fsDiff.dirs
+            ? { dirs: { add: [...cp.fsDiff.dirs.add], delete: [...cp.fsDiff.dirs.delete] } }
+            : {}),
         },
       })),
       events: this.events.map(([t, type, data]) => [t, type, data] as CastEvent),
@@ -134,6 +147,7 @@ export class CastRecorder {
 export interface ScriptStep {
   command: string;
   label?: string;
+  expectExitCode?: number;
   pauseBeforeSec?: number;
   pauseAfterSec?: number;
   typingCps?: number;

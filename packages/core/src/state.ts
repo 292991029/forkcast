@@ -1,5 +1,6 @@
 import type {
   Checkpoint,
+  DirsDiff,
   FileEntry,
   ForkCastFile,
   FsDiff,
@@ -80,6 +81,39 @@ export function diffFiles(
   return { set, delete: del };
 }
 
+export function diffDirs(
+  prev: readonly string[] = [],
+  next: readonly string[] = []
+): DirsDiff {
+  const prevSet = new Set(prev.map(normalizePath));
+  const nextSet = new Set(next.map(normalizePath));
+  const add: string[] = [];
+  const del: string[] = [];
+
+  for (const d of nextSet) {
+    if (!prevSet.has(d)) add.push(d);
+  }
+  for (const d of prevSet) {
+    if (!nextSet.has(d)) del.push(d);
+  }
+
+  add.sort();
+  del.sort();
+  return { add, delete: del };
+}
+
+export function applyDirsDiff(
+  base: readonly string[] = [],
+  diff?: DirsDiff
+): string[] {
+  const set = new Set(base.map(normalizePath));
+  if (diff) {
+    for (const d of diff.delete) set.delete(normalizePath(d));
+    for (const d of diff.add) set.add(normalizePath(d));
+  }
+  return Array.from(set).sort();
+}
+
 export function applyFsDiff(
   base: Record<string, FileEntry>,
   diff: FsDiff
@@ -134,19 +168,26 @@ export function reconstructStateAt(
 
   let cwd = normalizePath(cast.initialState.cwd);
   let env: Record<string, string> = { ...cast.initialState.env };
+  const trackDirs =
+    cast.initialState.dirs !== undefined ||
+    cast.checkpoints.some((cp) => cp.fsDiff.dirs !== undefined);
+  let dirs = trackDirs ? applyDirsDiff(cast.initialState.dirs ?? []) : undefined;
   const historyCommands: string[] = [];
 
   const { index, checkpoint } = findCheckpointAt(cast, timeSec);
   for (let i = 0; i <= index; i++) {
     const cp = cast.checkpoints[i];
     files = applyFsDiff(files, cp.fsDiff);
+    if (trackDirs) {
+      dirs = applyDirsDiff(dirs ?? [], cp.fsDiff.dirs);
+    }
     cwd = normalizePath(cp.cwd);
     env = { ...cp.env };
     historyCommands.push(cp.command);
   }
 
   return {
-    state: { cwd, env, files },
+    state: dirs !== undefined ? { cwd, env, files, dirs } : { cwd, env, files },
     checkpoint,
     checkpointIndex: index,
     historyCommands,

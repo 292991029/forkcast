@@ -4,12 +4,16 @@
 
 ## Highlights
 
-- **Instant passive playback:** Renders lightweight `.fcast` v1 JSON text streams immediately via `xterm.js` without fetching WASM.
-- **One-click Take Over:** Clicking **⚡ Take Over** lazy-loads `@everruns/bashkit-wasm`, folds `initialState` + checkpoint `fsDiff`s up to the last completed command, and hands the same terminal viewport over to a live interactive POSIX shell (150+ built-ins including `jq`, `awk`, `sed`, `grep`, `find`, `sort`, `uniq`).
-- **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON.
+- **Instant passive playback + Poster frame:** Renders a crisp preview frame immediately via `poster="auto"` without fetching WASM upfront.
+- **One-click Take Over (Full WASM PTY):** Clicking **⚡ Take Over** (or pressing `T`) lazy-loads `@everruns/bashkit-wasm`, folds `initialState` + checkpoint `fsDiff`s (including empty dirs), and opens a **native in-browser Bash PTY** via `Terminal` — complete with full-screen `vi`, `less`, `more`, tab completion, and `jq`, `awk`, `sed`, `grep`, `find`, `sort`, `uniq`. Includes hover prefetch, `maxMemory` cap (64 MB), and race-safe cancellation.
+- **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON (`poster="auto"|"none"|<sec>`, keyboard shortcuts `Space` / `←` / `→` / `T`).
+- **CI Docs-as-Tests CLI & `asciinema` Import:**
+  - `npx forkcast build spec.json -o demo.fcast.json --check` validates command exit codes in CI and regenerates up-to-date casts.
+  - `npx forkcast validate demo.fcast.json` verifies `.fcast` v1 schema integrity.
+  - `npx forkcast import-cast session.cast -o demo.fcast.json` upgrades existing `asciinema` v2 recordings into take-over-ready casts.
 - **Authoring Studio (`apps/studio`):**
-  - **Showcase** with 3 flagship pre-generated demos (`jq` API Log Triage, `sed/awk` Messy CSV Cleanup, Bash Script Bug Hunt).
-  - **Live Recorder** for recording interactive terminal sessions directly in the browser.
+  - **Showcase** with 3 flagship pre-generated demos (`jq` API Log Triage, `sed/awk` Messy CSV Cleanup, Bash Script Bug Hunt with one-click `vi /workspace/scan.sh` PTY demo!).
+  - **Live Recorder** (plus **Import `.cast`** button to attach `/workspace` files to existing asciinema v2 recordings).
   - **Script-to-Cast** for synthesizing deterministic, typo-free `.fcast` files from initial files and a list of commands.
   - **Export Panel** with `.fcast.json` download, external/inline embed snippets, and raw diff inspector.
 

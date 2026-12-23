@@ -5,6 +5,7 @@ import {
   reconstructStateAt,
   type Checkpoint,
   type ForkCastFile,
+  type PtySession,
   type SandboxAdapter,
   type SandboxSession,
 } from "@forkcast/core";
@@ -17,6 +18,10 @@ export type PlayerMode =
   | "LOADING_SANDBOX"
   | "LIVE_TAKEOVER";
 
+export interface LoadOptions {
+  posterTimeSec?: number | "auto" | null;
+}
+
 export interface PlayerSnapshot {
   mode: PlayerMode;
   currentTime: number;
@@ -27,6 +32,8 @@ export interface PlayerSnapshot {
   activeCheckpoint: Checkpoint | null;
   activeCheckpointIndex: number;
   cwd: string;
+  isPtyMode: boolean;
+  hasPoster: boolean;
 }
 
 export interface TerminalSink {
@@ -52,6 +59,7 @@ export class PlayerController {
   private cast: ForkCastFile | null = null;
   private clock: CastClock | null = null;
   private session: SandboxSession | null = null;
+  private ptySession: PtySession | null = null;
   private mode: PlayerMode = "IDLE";
   private pausedAtSec = 0;
   private loadingMessage: string | null = null;
@@ -60,6 +68,8 @@ export class PlayerController {
   private activeCheckpointIndex = -1;
   private currentCwd = "/workspace";
   private speed = 1;
+  private takeOverEpoch = 0;
+  private posterRendered = false;
 
   constructor(
     sink: TerminalSink,
@@ -88,10 +98,13 @@ export class PlayerController {
       activeCheckpoint: this.activeCheckpoint,
       activeCheckpointIndex: this.activeCheckpointIndex,
       cwd: this.currentCwd,
+      isPtyMode: this.ptySession !== null,
+      hasPoster: this.posterRendered && this.mode === "IDLE",
     };
   }
 
-  load(cast: ForkCastFile): void {
+  load(cast: ForkCastFile, options: LoadOptions = {}): void {
+    this.takeOverEpoch += 1;
     this.disposeSession();
     this.clock?.dispose();
     this.cast = cast;
@@ -101,6 +114,7 @@ export class PlayerController {
     this.activeCheckpoint = null;
     this.activeCheckpointIndex = -1;
     this.currentCwd = cast.initialState.cwd;
+    this.posterRendered = false;
     this.mode = "IDLE";
 
     this.sink.reset();
@@ -110,7 +124,7 @@ export class PlayerController {
         // state updated via onTimeUpdate / reconstructStateAt
       },
       onTimeUpdate: (t) => {
-        if (this.mode === "LIVE_TAKEOVER") return;
+        if (this.mode === "LIVE_TAKEOVER" || this.posterRendered) return;
         this.pausedAtSec = t;
         this.emit();
       },
@@ -124,6 +138,20 @@ export class PlayerController {
       onResetScreen: () => this.sink.reset(),
     });
     this.clock.setSpeed(this.speed);
+
+    const posterOpt = options.posterTimeSec;
+    if (posterOpt !== undefined && posterOpt !== null) {
+      const target =
+        posterOpt === "auto"
+          ? cast.checkpoints[0]?.timeSec ?? Math.min(this.clock.duration, 2)
+          : Math.max(0, Math.min(this.clock.duration, posterOpt));
+      if (target > 0) {
+        this.posterRendered = true;
+        this.clock.replayTo(target);
+        this.pausedAtSec = target;
+      }
+    }
+
     this.emit();
   }
 
@@ -131,6 +159,11 @@ export class PlayerController {
     if (!this.clock || !this.cast) return;
     if (this.mode === "LIVE_TAKEOVER" || this.mode === "LOADING_SANDBOX") return;
     this.errorMessage = null;
+    if (this.posterRendered) {
+      this.posterRendered = false;
+      this.pausedAtSec = 0;
+      this.clock.replayTo(0);
+    }
     this.mode = "PLAYING";
     this.clock.play();
     this.emit();
@@ -150,6 +183,7 @@ export class PlayerController {
     if (this.mode === "LIVE_TAKEOVER") {
       this.returnToCast();
     }
+    this.posterRendered = false;
     this.errorMessage = null;
     this.clock.seek(timeSec);
     this.pausedAtSec = this.clock.currentTime;
@@ -166,13 +200,21 @@ export class PlayerController {
     this.emit();
   }
 
+  resize(cols: number, rows: number): void {
+    this.ptySession?.resize(cols, rows);
+  }
+
   async takeOver(): Promise<void> {
     if (!this.cast || !this.clock) return;
     if (this.mode === "LOADING_SANDBOX" || this.mode === "LIVE_TAKEOVER") return;
 
+    const epoch = ++this.takeOverEpoch;
+    const cast = this.cast;
+
     if (this.mode === "PLAYING") {
       this.clock.pause();
     }
+    this.posterRendered = false;
     this.pausedAtSec = this.clock.currentTime;
     this.mode = "LOADING_SANDBOX";
     this.errorMessage = null;
@@ -181,14 +223,36 @@ export class PlayerController {
 
     try {
       await this.adapter.init((status) => {
+        if (epoch !== this.takeOverEpoch) return;
         this.loadingMessage = status;
         this.emit();
       });
+      if (epoch !== this.takeOverEpoch) return;
 
-      const reconstructed = reconstructStateAt(this.cast, this.pausedAtSec);
-      const session = await this.adapter.createSession(reconstructed.state);
+      const reconstructed = reconstructStateAt(cast, this.pausedAtSec);
+      const usePty = typeof this.adapter.createPtySession === "function";
 
-      this.session = session;
+      if (usePty) {
+        const pty = await this.adapter.createPtySession!(reconstructed.state, {
+          cols: cast.meta.cols,
+          rows: cast.meta.rows,
+        });
+        if (epoch !== this.takeOverEpoch) {
+          pty.dispose();
+          return;
+        }
+        this.ptySession = pty;
+        this.session = null;
+      } else {
+        const session = await this.adapter.createSession(reconstructed.state);
+        if (epoch !== this.takeOverEpoch) {
+          session.dispose();
+          return;
+        }
+        this.session = session;
+        this.ptySession = null;
+      }
+
       this.activeCheckpoint = reconstructed.checkpoint;
       this.activeCheckpointIndex = reconstructed.checkpointIndex;
       this.currentCwd = reconstructed.state.cwd;
@@ -201,13 +265,21 @@ export class PlayerController {
       const label = reconstructed.checkpoint
         ? `forked at ${formatTimeShort(this.pausedAtSec)} (${reconstructed.checkpoint.command})`
         : `forked at initial state (${formatTimeShort(this.pausedAtSec)})`;
+      const modeTag = this.ptySession ? "Live WASM PTY" : "Live WASM Sandbox";
       this.sink.write(
-        `\r\n\x1b[36m── Live WASM Sandbox · ${label} (type 'exit' or click Return to Cast) ──\x1b[0m\r\n`
+        `\r\n\x1b[36m── ${modeTag} · ${label} (type 'exit' or click Return to Cast) ──\x1b[0m\r\n`
       );
-      this.editor.showPrompt();
+      if (this.ptySession) {
+        const initial = await this.ptySession.send("");
+        if (epoch !== this.takeOverEpoch) return;
+        if (initial.output) this.sink.write(initial.output);
+      } else {
+        this.editor.showPrompt();
+      }
       this.sink.focus();
       this.emit();
     } catch (err) {
+      if (epoch !== this.takeOverEpoch) return;
       this.mode = "PAUSED";
       this.loadingMessage = null;
       this.errorMessage =
@@ -216,13 +288,41 @@ export class PlayerController {
     }
   }
 
+  async runInTakeOver(command: string): Promise<void> {
+    if (!this.cast || !this.clock) return;
+    if (this.mode !== "LIVE_TAKEOVER") {
+      await this.takeOver();
+    }
+    if (this.mode !== "LIVE_TAKEOVER") return;
+    const trimmed = command.endsWith("\r") || command.endsWith("\n") ? command : `${command}\r`;
+    await this.handleTerminalInput(trimmed);
+  }
+
   async resetFrame(): Promise<void> {
     if (!this.cast || this.mode !== "LIVE_TAKEOVER") return;
+    const epoch = ++this.takeOverEpoch;
+    const cast = this.cast;
     this.disposeSession();
-    const reconstructed = reconstructStateAt(this.cast, this.pausedAtSec);
+    const reconstructed = reconstructStateAt(cast, this.pausedAtSec);
     try {
-      const session = await this.adapter.createSession(reconstructed.state);
-      this.session = session;
+      if (typeof this.adapter.createPtySession === "function") {
+        const pty = await this.adapter.createPtySession(reconstructed.state, {
+          cols: cast.meta.cols,
+          rows: cast.meta.rows,
+        });
+        if (epoch !== this.takeOverEpoch) {
+          pty.dispose();
+          return;
+        }
+        this.ptySession = pty;
+      } else {
+        const session = await this.adapter.createSession(reconstructed.state);
+        if (epoch !== this.takeOverEpoch) {
+          session.dispose();
+          return;
+        }
+        this.session = session;
+      }
       this.activeCheckpoint = reconstructed.checkpoint;
       this.activeCheckpointIndex = reconstructed.checkpointIndex;
       this.currentCwd = reconstructed.state.cwd;
@@ -231,10 +331,17 @@ export class PlayerController {
       this.sink.write(
         `\r\n\x1b[33m── Reset to checkpoint state (${formatTimeShort(this.pausedAtSec)}) ──\x1b[0m\r\n`
       );
-      this.editor.showPrompt();
+      if (this.ptySession) {
+        const initial = await this.ptySession.send("");
+        if (epoch !== this.takeOverEpoch) return;
+        if (initial.output) this.sink.write(initial.output);
+      } else {
+        this.editor.showPrompt();
+      }
       this.sink.focus();
       this.emit();
     } catch (err) {
+      if (epoch !== this.takeOverEpoch) return;
       this.errorMessage =
         err instanceof Error ? err.message : "Failed to reset sandbox frame.";
       this.emit();
@@ -245,6 +352,7 @@ export class PlayerController {
     if (!this.clock || !this.cast) return;
     if (this.mode !== "LIVE_TAKEOVER" && this.mode !== "LOADING_SANDBOX") return;
 
+    this.takeOverEpoch += 1;
     this.disposeSession();
     this.loadingMessage = null;
     this.activeCheckpoint = null;
@@ -256,10 +364,23 @@ export class PlayerController {
 
   async handleTerminalInput(data: string): Promise<void> {
     if (this.mode !== "LIVE_TAKEOVER") return;
+    if (this.ptySession) {
+      const epoch = this.takeOverEpoch;
+      const out = await this.ptySession.send(data);
+      if (epoch !== this.takeOverEpoch) return;
+      if (out.output) {
+        this.sink.write(out.output);
+      }
+      if (out.exited) {
+        this.returnToCast();
+      }
+      return;
+    }
     await this.editor.handleData(data);
   }
 
   dispose(): void {
+    this.takeOverEpoch += 1;
     this.disposeSession();
     this.clock?.dispose();
     this.clock = null;
@@ -269,6 +390,10 @@ export class PlayerController {
     if (this.session) {
       this.session.dispose();
       this.session = null;
+    }
+    if (this.ptySession) {
+      this.ptySession.dispose();
+      this.ptySession = null;
     }
   }
 

@@ -1,5 +1,7 @@
 import type {
   ExecResult,
+  PtyOutput,
+  PtySession,
   SandboxAdapter,
   SandboxSession,
 } from "./adapter.js";
@@ -17,6 +19,7 @@ export interface BashkitAdapterOptions {
   commandTimeoutMs?: number;
   maxLoopIterations?: number;
   maxCommands?: number;
+  maxMemory?: number;
   maxOutputBytes?: number;
   /** Optional custom WASM binary/URL passed directly to `initBashkit(wasmInput)`. */
   wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -52,24 +55,47 @@ interface BashkitInstance {
   free?: () => void;
 }
 
+interface BashkitTerminalStatus {
+  status: "idle" | "exited";
+  exitCode?: number;
+}
+
+interface BashkitTerminalInstance {
+  send(input: string): number;
+  runUntilIdle(): Promise<BashkitTerminalStatus>;
+  takeOutput(): Uint8Array;
+  resize(rows: number, cols: number): void;
+  isAlternateScreen(): boolean;
+  readonly exitCode: number | undefined;
+  fs(): BashkitFsHandle;
+  free?: () => void;
+}
+
+interface BashkitCommonOptions {
+  cwd?: string;
+  env?: Record<string, string>;
+  maxCommands?: number;
+  maxLoopIterations?: number;
+  timeoutMs?: number;
+  maxMemory?: number;
+  files?: Record<string, string>;
+}
+
 export interface BashkitModuleLike {
   initBashkit(
     input?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module
   ): Promise<void>;
-  Bash: new (options?: {
-    cwd?: string;
-    env?: Record<string, string>;
-    maxCommands?: number;
-    maxLoopIterations?: number;
-    timeoutMs?: number;
-    files?: Record<string, string>;
-  }) => BashkitInstance;
+  Bash: new (options?: BashkitCommonOptions) => BashkitInstance;
+  Terminal?: new (
+    options?: BashkitCommonOptions & { rows?: number; cols?: number }
+  ) => BashkitTerminalInstance;
 }
 
 const DEFAULT_WORKSPACE_ROOT = "/workspace";
 const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_LOOP_ITERATIONS = 5000;
 const DEFAULT_MAX_COMMANDS = 5000;
+const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024;
 
 const IGNORED_ENV_KEYS = new Set([
   "_",
@@ -138,8 +164,93 @@ function parseNullDelimitedEnv(raw: string): Record<string, string> {
   return env;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
+function joinPath(dir: string, name: string): string {
+  if (dir === "/") return `/${name}`;
+  return `${dir}/${name}`;
+}
+
+function hydrateVfs(
+  fs: BashkitFsHandle,
+  workspaceRoot: string,
+  startCwd: string,
+  initialState: SandboxState
+): void {
+  fs.mkdir(workspaceRoot);
+  if (startCwd !== "/") {
+    fs.mkdir(startCwd);
+  }
+  if (initialState.dirs) {
+    for (const rawDir of initialState.dirs) {
+      const normDir = normalizePath(rawDir);
+      if (normDir !== "/") {
+        fs.mkdir(normDir);
+      }
+    }
+  }
+  for (const [rawPath, entry] of Object.entries(initialState.files)) {
+    const normPath = normalizePath(rawPath);
+    const dir = parentDir(normPath);
+    if (dir !== "/") {
+      fs.mkdir(dir);
+    }
+    if (typeof entry === "string") {
+      fs.writeFile(normPath, entry);
+    } else {
+      fs.writeFileBytes(normPath, base64ToBytes(entry.data));
+    }
+  }
+}
+
+function commandMayMutateEnv(command: string): boolean {
+  return /\b(export|unset|declare|typeset|source|\.)\b/.test(command);
+}
+
+function isDirInVfs(fs: BashkitFsHandle, fullPath: string): boolean {
+  try {
+    fs.ls(fullPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function walkWorkspaceVfs(
+  fs: BashkitFsHandle,
+  root: string
+): { files: Record<string, FileEntry>; dirs: string[] } {
+  const files: Record<string, FileEntry> = {};
+  const dirs: string[] = [];
+  if (!fs.exists(root)) {
+    return { files, dirs };
+  }
+
+  const visit = (dirPath: string) => {
+    let entries: string[];
+    try {
+      entries = fs.ls(dirPath);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (name === "." || name === "..") continue;
+      const fullPath = normalizePath(joinPath(dirPath, name));
+      if (isDirInVfs(fs, fullPath)) {
+        dirs.push(fullPath);
+        visit(fullPath);
+      } else {
+        try {
+          const bytes = fs.readFileBytes(fullPath);
+          files[fullPath] = bytesToFileEntry(bytes);
+        } catch {
+          // ignore unreadable entries
+        }
+      }
+    }
+  };
+
+  visit(root);
+  dirs.sort();
+  return { files, dirs };
 }
 
 let cachedDefaultModulePromise: Promise<BashkitModuleLike> | null = null;
@@ -166,6 +277,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
   private readonly commandTimeoutMs: number;
   private readonly maxLoopIterations: number;
   private readonly maxCommands: number;
+  private readonly maxMemory: number;
   private readonly maxOutputBytes: number;
   private readonly wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
   private readonly customLoader?: () => Promise<BashkitModuleLike>;
@@ -177,9 +289,20 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     this.commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
     this.maxLoopIterations = options.maxLoopIterations ?? DEFAULT_MAX_LOOP_ITERATIONS;
     this.maxCommands = options.maxCommands ?? DEFAULT_MAX_COMMANDS;
+    this.maxMemory = options.maxMemory ?? DEFAULT_MAX_MEMORY;
     this.maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
     this.wasmInput = options.wasmInput;
     this.customLoader = options.loadModule;
+  }
+
+  async prefetch(): Promise<void> {
+    if (this.module) return;
+    try {
+      await this.init();
+    } catch {
+      // Background hover prefetch must never surface errors or poison future retries
+      this.modulePromise = null;
+    }
   }
 
   async init(onProgress?: (status: string) => void): Promise<void> {
@@ -220,6 +343,18 @@ export class BashkitWasmAdapter implements SandboxAdapter {
       }
     };
 
+    const readCwdOnly = async (): Promise<string> => {
+      try {
+        const probe = await bash.execute(`printf '%s' "$PWD"`);
+        if (probe.exitCode === 0 && probe.stdout.startsWith("/")) {
+          return normalizePath(probe.stdout);
+        }
+      } catch {
+        // fall back to last known cwd
+      }
+      return currentCwd;
+    };
+
     const readCwdAndEnv = async (): Promise<{ cwd: string; env: Record<string, string> }> => {
       try {
         const probe = await bash.execute(
@@ -242,36 +377,13 @@ export class BashkitWasmAdapter implements SandboxAdapter {
       return { cwd: currentCwd, env: { ...currentEnv } };
     };
 
-    const readWorkspaceFiles = async (): Promise<Record<string, FileEntry>> => {
-      const files: Record<string, FileEntry> = {};
+    const readWorkspaceState = (): { files: Record<string, FileEntry>; dirs: string[] } => {
       const fs = bash.fs();
       try {
-        if (!fs.exists(this.workspaceRoot)) {
-          return files;
-        }
-        const findRes = await bash.execute(
-          `find ${shellQuote(this.workspaceRoot)} -type f 2>/dev/null | sort`
-        );
-        if (findRes.exitCode !== 0 || !findRes.stdout.trim()) {
-          return files;
-        }
-        const paths = findRes.stdout
-          .split(/\r?\n/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-        for (const rawPath of paths) {
-          const norm = normalizePath(rawPath);
-          try {
-            const bytes = fs.readFileBytes(norm);
-            files[norm] = bytesToFileEntry(bytes);
-          } catch {
-            // ignore unreadable entries
-          }
-        }
+        return walkWorkspaceVfs(fs, this.workspaceRoot);
       } finally {
         fs.free?.();
       }
-      return files;
     };
 
     return {
@@ -321,9 +433,13 @@ export class BashkitWasmAdapter implements SandboxAdapter {
 
         const stdoutTrunc = truncateOutput(res.stdout ?? "", this.maxOutputBytes);
         const stderrTrunc = truncateOutput(res.stderr ?? "", this.maxOutputBytes);
-        const meta = await readCwdAndEnv();
-        currentCwd = meta.cwd;
-        currentEnv = meta.env;
+        if (commandMayMutateEnv(command)) {
+          const meta = await readCwdAndEnv();
+          currentCwd = meta.cwd;
+          currentEnv = meta.env;
+        } else {
+          currentCwd = await readCwdOnly();
+        }
 
         return {
           stdout: stdoutTrunc.text,
@@ -344,11 +460,12 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         const meta = await readCwdAndEnv();
         currentCwd = meta.cwd;
         currentEnv = meta.env;
-        const files = await readWorkspaceFiles();
+        const { files, dirs } = readWorkspaceState();
         return {
           cwd: currentCwd,
           env: { ...currentEnv },
           files,
+          dirs,
         };
       },
 
@@ -361,22 +478,12 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         try {
           if (!fs.exists(resolved)) return [];
           const names = fs.ls(resolved);
-          // Identify directories by probing with a fast test -d loop
-          const dirRes = await bash.execute(
-            `for e in ${shellQuote(resolved)}/* ${shellQuote(resolved)}/.*; do ` +
-              `b="$(basename "$e")"; ` +
-              `[ "$b" = "." ] || [ "$b" = ".." ] || [ "$b" = "*" ] || [ "$b" = ".*" ] && continue; ` +
-              `[ -d "$e" ] && printf '%s/\\n' "$b"; done 2>/dev/null || true`
-          );
-          const dirSet = new Set(
-            dirRes.stdout
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter((line) => line.endsWith("/"))
-              .map((line) => line.slice(0, -1))
-          );
           return names
-            .map((name) => (dirSet.has(name) ? `${name}/` : name))
+            .filter((name) => name !== "." && name !== "..")
+            .map((name) => {
+              const full = normalizePath(joinPath(resolved, name));
+              return isDirInVfs(fs, full) ? `${name}/` : name;
+            })
             .sort((a, b) => a.localeCompare(b));
         } catch {
           return [];
@@ -393,6 +500,78 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     };
   }
 
+  async createPtySession(
+    initialState: SandboxState,
+    size: { cols: number; rows: number }
+  ): Promise<PtySession> {
+    if (!this.module) {
+      await this.init();
+    }
+    const mod = this.module!;
+    if (!mod.Terminal) {
+      throw new Error("Terminal PTY is not exported by this @everruns/bashkit-wasm build.");
+    }
+
+    const startCwd = normalizePath(initialState.cwd || this.workspaceRoot);
+    const term = new mod.Terminal({
+      cwd: startCwd,
+      env: { ...initialState.env },
+      rows: Math.max(2, size.rows),
+      cols: Math.max(2, size.cols),
+      maxCommands: this.maxCommands,
+      maxLoopIterations: this.maxLoopIterations,
+      timeoutMs: this.commandTimeoutMs,
+      maxMemory: this.maxMemory,
+    });
+
+    const fs = term.fs();
+    try {
+      hydrateVfs(fs, this.workspaceRoot, startCwd, initialState);
+    } finally {
+      fs.free?.();
+    }
+
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    let disposed = false;
+
+    // Boot shell to idle prompt and discard startup prompt from first takeOutput if caller prints divider
+    await term.runUntilIdle();
+    const initialBytes = term.takeOutput();
+    const initialOutput = decoder.decode(initialBytes, { stream: true });
+
+    let firstSend = true;
+    return {
+      send: async (data: string): Promise<PtyOutput> => {
+        if (disposed) {
+          return { output: "", exited: true, exitCode: 0 };
+        }
+        term.send(data);
+        const status = await term.runUntilIdle();
+        const raw = decoder.decode(term.takeOutput(), { stream: true });
+        const prefix = firstSend && !data ? initialOutput : "";
+        firstSend = false;
+        return {
+          output: prefix + raw,
+          exited: status.status === "exited",
+          exitCode: status.status === "exited" ? status.exitCode : undefined,
+        };
+      },
+      resize: (cols: number, rows: number): void => {
+        if (disposed) return;
+        term.resize(Math.max(2, rows), Math.max(2, cols));
+      },
+      isAlternateScreen: (): boolean => {
+        if (disposed) return false;
+        return term.isAlternateScreen();
+      },
+      dispose: (): void => {
+        if (disposed) return;
+        disposed = true;
+        term.free?.();
+      },
+    };
+  }
+
   private buildInstance(
     mod: BashkitModuleLike,
     initialState: SandboxState
@@ -404,26 +583,12 @@ export class BashkitWasmAdapter implements SandboxAdapter {
       maxCommands: this.maxCommands,
       maxLoopIterations: this.maxLoopIterations,
       timeoutMs: this.commandTimeoutMs,
+      maxMemory: this.maxMemory,
     });
 
     const fs = bash.fs();
     try {
-      fs.mkdir(this.workspaceRoot);
-      if (startCwd !== "/") {
-        fs.mkdir(startCwd);
-      }
-      for (const [rawPath, entry] of Object.entries(initialState.files)) {
-        const normPath = normalizePath(rawPath);
-        const dir = parentDir(normPath);
-        if (dir !== "/") {
-          fs.mkdir(dir);
-        }
-        if (typeof entry === "string") {
-          fs.writeFile(normPath, entry);
-        } else {
-          fs.writeFileBytes(normPath, base64ToBytes(entry.data));
-        }
-      }
+      hydrateVfs(fs, this.workspaceRoot, startCwd, initialState);
     } finally {
       fs.free?.();
     }

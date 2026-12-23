@@ -142,4 +142,92 @@ describe("BashkitWasmAdapter", () => {
       session.dispose();
     }
   });
+
+  it("preserves empty directories via pure VFS walk", async () => {
+    const adapter = createNodeAdapter();
+    await adapter.init();
+    const session = await adapter.createSession({
+      cwd: "/workspace",
+      env: {},
+      dirs: ["/workspace/empty-seed"],
+      files: {},
+    });
+    try {
+      await session.execute("mkdir -p /workspace/new-empty");
+      const s1 = await session.getState();
+      expect(s1.dirs).toContain("/workspace/empty-seed");
+      expect(s1.dirs).toContain("/workspace/new-empty");
+
+      await session.execute("rmdir /workspace/empty-seed");
+      const s2 = await session.getState();
+      expect(s2.dirs).not.toContain("/workspace/empty-seed");
+      expect(s2.dirs).toContain("/workspace/new-empty");
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it("supports native PTY sessions including full-screen vi and clean exit", async () => {
+    const adapter = createNodeAdapter();
+    await adapter.init();
+    const pty = await adapter.createPtySession(
+      {
+        cwd: "/workspace",
+        env: { FOO: "bar" },
+        files: { "/workspace/hi.txt": "hello pty\n" },
+      },
+      { cols: 80, rows: 22 }
+    );
+    try {
+      const catOut = await pty.send("cat /workspace/hi.txt\r");
+      expect(catOut.output).toContain("hello pty");
+      expect(catOut.exited).toBe(false);
+
+      await pty.send("vi /workspace/hi.txt\r");
+      expect(pty.isAlternateScreen()).toBe(true);
+
+      await pty.send(":q!\r");
+      expect(pty.isAlternateScreen()).toBe(false);
+
+      const exitOut = await pty.send("exit\r");
+      expect(exitOut.exited).toBe(true);
+      expect(exitOut.exitCode).toBe(0);
+    } finally {
+      pty.dispose();
+    }
+  });
+
+  it("allows prefetch() failure without poisoning later init() retries", async () => {
+    let attempts = 0;
+    const adapter = new BashkitWasmAdapter({
+      loadModule: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("transient failure");
+        return {
+          initBashkit: async () => {},
+          Bash: class {
+            async execute() {
+              return { stdout: "", stderr: "", exitCode: 0 };
+            }
+            fs() {
+              return {
+                readFile: () => "",
+                readFileBytes: () => new Uint8Array(),
+                writeFile: () => {},
+                writeFileBytes: () => {},
+                exists: () => false,
+                mkdir: () => {},
+                remove: () => {},
+                ls: () => [],
+              };
+            }
+          },
+        };
+      },
+    });
+
+    await expect(adapter.prefetch()).resolves.toBeUndefined();
+    await expect(adapter.init()).resolves.toBeUndefined();
+    expect(attempts).toBe(2);
+  });
 });

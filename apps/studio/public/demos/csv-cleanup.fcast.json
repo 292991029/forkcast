@@ -6,7 +6,7 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T07:34:36.976Z",
+    "createdAt": "2026-12-23T07:44:10.431Z",
     "prompt": "data@forkcast:{cwd}$ "
   },
   "initialState": {

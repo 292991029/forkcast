@@ -21,7 +21,7 @@ export function createShowcaseView(): HTMLElement {
     <div class="player-slot"></div>
 
     <div class="suggestions-bar">
-      <span class="suggestions-label">Try after Take Over:</span>
+      <span class="suggestions-label">One-click Take Over &amp; Run:</span>
       <div class="row fc-chips"></div>
     </div>
   `;
@@ -48,17 +48,16 @@ export function createShowcaseView(): HTMLElement {
       chip.type = "button";
       chip.className = "chip";
       chip.textContent = cmd;
-      chip.title = "Click to copy command";
+      chip.title = "Take over in live WASM PTY and run this command";
       chip.addEventListener("click", async () => {
+        const orig = chip.textContent;
+        chip.disabled = true;
+        chip.textContent = `Running: ${orig}`;
         try {
-          await navigator.clipboard.writeText(cmd);
-          const orig = chip.textContent;
-          chip.textContent = `Copied: ${orig}`;
-          setTimeout(() => {
-            chip.textContent = orig;
-          }, 1200);
-        } catch {
-          // ignore clipboard errors in restricted contexts
+          await player.runInTakeOver(cmd);
+        } finally {
+          chip.disabled = false;
+          chip.textContent = orig;
         }
       });
       chipsEl.appendChild(chip);

@@ -32,7 +32,7 @@ export const scriptDebugDemo: FlagshipDemoMeta = {
   summary:
     "Debug a broken log-audit script that scans the wrong directory and counts blank lines as errors. Pause before the fix to write your own patch.",
   suggestions: [
-    "cat /workspace/scan.sh",
+    "vi /workspace/scan.sh",
     "grep -rn ERROR /workspace/logs",
     "bash /workspace/scan.sh",
   ],

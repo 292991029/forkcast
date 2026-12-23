@@ -6,11 +6,18 @@ export interface SandboxState {
   cwd: string;
   env: Record<string, string>;
   files: Record<string, FileEntry>;
+  dirs?: string[];
+}
+
+export interface DirsDiff {
+  add: string[];
+  delete: string[];
 }
 
 export interface FsDiff {
   set: Record<string, FileEntry>;
   delete: string[];
+  dirs?: DirsDiff;
 }
 
 export interface Checkpoint {
@@ -154,6 +161,18 @@ export function validateCast(input: unknown): ValidationResult {
     }
     validateStringRecord(init.env, "initialState.env", errors);
     validateFileRecord(init.files, "initialState.files", errors);
+    if (init.dirs !== undefined) {
+      if (!Array.isArray(init.dirs)) {
+        errors.push("initialState.dirs must be an array of absolute POSIX paths.");
+      } else {
+        for (let i = 0; i < init.dirs.length; i++) {
+          const d = init.dirs[i];
+          if (typeof d !== "string" || !d.startsWith("/")) {
+            errors.push(`initialState.dirs[${i}] must be an absolute POSIX path.`);
+          }
+        }
+      }
+    }
   }
 
   const checkpointIds = new Set<string>();
@@ -207,6 +226,25 @@ export function validateCast(input: unknown): ValidationResult {
             const p = cp.fsDiff.delete[j];
             if (typeof p !== "string" || !p.startsWith("/")) {
               errors.push(`${prefix}.fsDiff.delete[${j}] must be an absolute POSIX path.`);
+            }
+          }
+        }
+        if (cp.fsDiff.dirs !== undefined) {
+          if (!isPlainObject(cp.fsDiff.dirs)) {
+            errors.push(`${prefix}.fsDiff.dirs must be an object with add and delete arrays.`);
+          } else {
+            for (const key of ["add", "delete"] as const) {
+              const arr = cp.fsDiff.dirs[key];
+              if (!Array.isArray(arr)) {
+                errors.push(`${prefix}.fsDiff.dirs.${key} must be an array of strings.`);
+              } else {
+                for (let j = 0; j < arr.length; j++) {
+                  const p = arr[j];
+                  if (typeof p !== "string" || !p.startsWith("/")) {
+                    errors.push(`${prefix}.fsDiff.dirs.${key}[${j}] must be an absolute POSIX path.`);
+                  }
+                }
+              }
             }
           }
         }

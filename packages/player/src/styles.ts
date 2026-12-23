@@ -126,6 +126,29 @@ export const PLAYER_STYLES = `
   color: #fda4af;
 }
 
+.fc-banner.loading {
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  position: relative;
+  overflow: hidden;
+}
+
+.fc-banner.loading::after {
+  content: "";
+  position: absolute;
+  left: -40%;
+  bottom: 0;
+  width: 40%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #f59e0b, #38bdf8, transparent);
+  animation: fc-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes fc-indeterminate {
+  0% { left: -40%; }
+  100% { left: 100%; }
+}
+
 .fc-banner[hidden] {
   display: none;
 }
@@ -136,6 +159,61 @@ export const PLAYER_STYLES = `
   overflow-x: auto;
   min-height: 280px;
   position: relative;
+}
+
+.fc-poster-overlay {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, rgba(15, 17, 26, 0.25), rgba(8, 11, 18, 0.62));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  z-index: 4;
+  backdrop-filter: blur(0.6px);
+}
+
+.fc-poster-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fc-poster-btn {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 10px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.fc-poster-btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(15, 23, 42, 0.96);
+}
+
+.fc-poster-btn.takeover {
+  background: rgba(2, 132, 199, 0.92);
+  border-color: #38bdf8;
+}
+
+.fc-poster-hint {
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.78);
+  background: rgba(15, 23, 42, 0.65);
+  padding: 3px 10px;
+  border-radius: 999px;
 }
 
 .fc-error-panel {

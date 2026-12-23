@@ -2,6 +2,7 @@ import {
   BashkitWasmAdapter,
   CastRecorder,
   formatPrompt,
+  importAsciinemaV2,
   normalizeNewlines,
   type ForkCastFile,
   type SandboxSession,
@@ -60,6 +61,8 @@ export function createRecorderView(): HTMLElement {
               <span class="status-pill fc-rec-status">Idle</span>
             </div>
             <div class="row">
+              <input type="file" accept=".cast,.json,.ndjson" class="hidden fc-import-input" />
+              <button type="button" class="btn fc-import-btn" title="Import asciinema v2 .cast and attach current /workspace">↑ Import .cast</button>
               <button type="button" class="btn primary fc-start-btn">● Start Recording</button>
               <button type="button" class="btn danger fc-stop-btn" disabled>■ Stop &amp; Preview</button>
             </div>
@@ -81,6 +84,8 @@ export function createRecorderView(): HTMLElement {
   const fileEditorEl = root.querySelector<HTMLTextAreaElement>(".fc-file-editor")!;
   const addFileBtn = root.querySelector<HTMLButtonElement>(".fc-add-file")!;
   const delFileBtn = root.querySelector<HTMLButtonElement>(".fc-del-file")!;
+  const importInput = root.querySelector<HTMLInputElement>(".fc-import-input")!;
+  const importBtn = root.querySelector<HTMLButtonElement>(".fc-import-btn")!;
   const startBtn = root.querySelector<HTMLButtonElement>(".fc-start-btn")!;
   const stopBtn = root.querySelector<HTMLButtonElement>(".fc-stop-btn")!;
   const statusEl = root.querySelector<HTMLElement>(".fc-rec-status")!;
@@ -268,6 +273,32 @@ export function createRecorderView(): HTMLElement {
     statusEl.classList.remove("recording");
     renderFiles();
     renderPreview(cast);
+  });
+
+  importBtn.addEventListener("click", () => {
+    importInput.value = "";
+    importInput.click();
+  });
+
+  importInput.addEventListener("change", async () => {
+    const file = importInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const cast = importAsciinemaV2(text, {
+        title: title.trim() || file.name.replace(/\.cast$/i, ""),
+        initialState: {
+          cwd: "/workspace",
+          env: {},
+          files: { ...files },
+        },
+      });
+      statusEl.textContent = `Imported ${file.name}`;
+      statusEl.classList.remove("recording");
+      renderPreview(cast);
+    } catch (err) {
+      statusEl.textContent = `Import error: ${err instanceof Error ? err.message : String(err)}`;
+    }
   });
 
   renderFiles();

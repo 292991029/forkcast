@@ -6,7 +6,7 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T07:34:36.993Z",
+    "createdAt": "2026-12-23T07:44:10.454Z",
     "prompt": "dev@forkcast:{cwd}$ "
   },
   "initialState": {
@@ -32,7 +32,13 @@
       },
       "fsDiff": {
         "set": {},
-        "delete": []
+        "delete": [],
+        "dirs": {
+          "add": [
+            "/workspace/logs"
+          ],
+          "delete": []
+        }
       },
       "label": "Map project files"
     },
