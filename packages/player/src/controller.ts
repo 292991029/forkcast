@@ -44,6 +44,7 @@ export interface PlayerSnapshot {
   errorMessage: string | null;
   activeCheckpoint: Checkpoint | null;
   activeCheckpointIndex: number;
+  activeCaption: string | null;
   cwd: string;
   isPtyMode: boolean;
   hasPoster: boolean;
@@ -141,6 +142,7 @@ export class PlayerController {
       errorMessage: this.errorMessage,
       activeCheckpoint: isLive ? this.activeCheckpoint : (replayCp?.checkpoint ?? null),
       activeCheckpointIndex: isLive ? this.activeCheckpointIndex : (replayCp?.index ?? -1),
+      activeCaption: !isLive ? (replayCp?.checkpoint?.caption ?? null) : null,
       cwd: this.currentCwd,
       isPtyMode: this.ptySession !== null,
       hasPoster: this.posterRendered && this.mode === "IDLE",

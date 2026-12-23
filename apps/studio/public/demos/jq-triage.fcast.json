@@ -6,7 +6,7 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T08:02:09.214Z",
+    "createdAt": "2026-12-23T10:40:38.164Z",
     "prompt": "ops@forkcast:{cwd}$ ",
     "challenge": {
       "goal": "Save the 429 rate_limited request path to /workspace/rate-limited.txt",
@@ -42,7 +42,8 @@
         "set": {},
         "delete": []
       },
-      "label": "Inspect workspace"
+      "label": "Inspect workspace",
+      "caption": "Check the JSON Lines log size before writing filters."
     },
     {
       "id": "cp-2",
@@ -57,7 +58,8 @@
         "set": {},
         "delete": []
       },
-      "label": "Filter 5xx errors"
+      "label": "Filter 5xx errors",
+      "caption": "Use jq select() to isolate server errors and print key fields in one line."
     },
     {
       "id": "cp-3",
@@ -74,7 +76,8 @@
         },
         "delete": []
       },
-      "label": "Aggregate root causes"
+      "label": "Aggregate root causes",
+      "caption": "Sort before uniq -c so identical error codes collapse into counts."
     },
     {
       "id": "cp-4",
@@ -89,7 +92,8 @@
         "set": {},
         "delete": []
       },
-      "label": "Compute avg latency"
+      "label": "Compute avg latency",
+      "caption": "Pipe latency numbers into awk to calculate the average impact on checkout."
     }
   ],
   "events": [
@@ -231,7 +235,7 @@
     [
       1.563,
       "o",
-      "-rw-r--r--     1523 2026-12-23 08:02 api.jsonl\r\n12 api.jsonl\r\n"
+      "-rw-r--r--     1523 2026-12-23 10:40 api.jsonl\r\n12 api.jsonl\r\n"
     ],
     [
       1.563,

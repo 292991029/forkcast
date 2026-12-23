@@ -9,8 +9,12 @@ function escapeJsonForScriptTag(json: string): string {
   return json.replace(/<\/script/gi, "<\\/script");
 }
 
-function triggerDownload(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+function triggerDownload(
+  filename: string,
+  content: string,
+  mimeType = "application/json;charset=utf-8",
+): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -28,6 +32,38 @@ function slugify(title: string): string {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "recording"
   );
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildStandaloneHtml(title: string, scriptUrl: string, compactJson: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    body { margin: 0; min-height: 100vh; padding: 24px; background: #080b12; color: #e2e8f0; font-family: ui-sans-serif, system-ui, sans-serif; box-sizing: border-box; }
+    .wrap { max-width: 980px; margin: 0 auto; }
+  </style>
+  <script type="module" src="${escapeHtml(scriptUrl)}"></script>
+</head>
+<body>
+  <div class="wrap">
+    <fork-cast theme="tokyo-night">
+      <script type="application/json">${escapeJsonForScriptTag(compactJson)}</script>
+    </fork-cast>
+  </div>
+</body>
+</html>
+`;
 }
 
 export function createExportPanel(cast: ForkCastFile): HTMLElement {
@@ -50,6 +86,7 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
       </div>
       <div class="row">
         <button type="button" class="btn primary fc-dl-btn"></button>
+        <button type="button" class="btn fc-dl-html-btn">↓ Download .html</button>
       </div>
     </div>
 
@@ -81,6 +118,7 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
   const inlineBtn = panel.querySelector<HTMLButtonElement>(".fc-mode-inline")!;
   const copyBtn = panel.querySelector<HTMLButtonElement>(".fc-copy-btn")!;
   const dlBtn = panel.querySelector<HTMLButtonElement>(".fc-dl-btn")!;
+  const dlHtmlBtn = panel.querySelector<HTMLButtonElement>(".fc-dl-html-btn")!;
   const cpSummaryEl = panel.querySelector<HTMLElement>(".fc-cp-summary")!;
   const rawJsonEl = panel.querySelector<HTMLElement>(".fc-raw-json")!;
 
@@ -132,6 +170,11 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
     renderSnippet();
   });
   dlBtn.addEventListener("click", () => triggerDownload(filename, `${prettyJson}\n`));
+  dlHtmlBtn.addEventListener("click", () => {
+    const cleanUrl = scriptUrl.trim() || defaultEmbedScriptUrl();
+    const html = buildStandaloneHtml(cast.meta.title, cleanUrl, compactJson);
+    triggerDownload(`${slugify(cast.meta.title)}.html`, html, "text/html;charset=utf-8");
+  });
   copyBtn.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(snippetEl.textContent ?? "");

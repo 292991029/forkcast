@@ -363,6 +363,20 @@ describe("PlayerController", () => {
     expect(ctrl.state.challengeStatus).toBe("idle");
   });
 
+  it("exposes activeCaption during replay and clears it in LIVE_TAKEOVER", async () => {
+    const sink = makeMockSink();
+    const { adapter } = makeMockAdapter();
+    const cast = makeCast();
+    cast.checkpoints[0].caption = "Step 1 narration";
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(cast);
+    ctrl.seek(2);
+    expect(ctrl.state.activeCaption).toBe("Step 1 narration");
+
+    await ctrl.takeOver();
+    expect(ctrl.state.activeCaption).toBeNull();
+  });
+
   it("serializes concurrent PTY handleTerminalInput() calls strictly in FIFO order", async () => {
     const sink = makeMockSink();
     const order: string[] = [];

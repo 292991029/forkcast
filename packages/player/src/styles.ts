@@ -580,4 +580,51 @@ export const PLAYER_STYLES = `
   opacity: 0.55;
   cursor: wait;
 }
+
+.fc-caption-bar {
+  padding: 7px 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #dbeafe;
+  background: rgba(30, 41, 59, 0.72);
+  border-top: 1px solid var(--fc-border);
+}
+
+.fc-touch-keys {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: #101420;
+  border-top: 1px solid var(--fc-border);
+}
+
+.fc-touch-keys.forced {
+  display: flex;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .fc-touch-keys.live {
+    display: flex;
+  }
+}
+
+.fc-key-pill {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.fc-key-pill:active {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: #38bdf8;
+}
 `;

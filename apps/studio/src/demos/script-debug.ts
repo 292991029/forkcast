@@ -67,26 +67,31 @@ export const scriptDebugDemo: FlagshipDemoMeta = {
       {
         command: "find /workspace -type f | sort",
         label: "Map project files",
+        caption: "Notice the logs actually live under /workspace/logs.",
         pauseAfterSec: 0.6,
       },
       {
         command: "cat scan.sh",
         label: "Read buggy script",
+        caption: "Spot two bugs: wrong TARGET_DIR and matching empty lines in grep.",
         pauseAfterSec: 0.9,
       },
       {
         command: "bash scan.sh",
         label: "Reproduce bug",
+        caption: "Reproduce the failure before editing so we can verify the fix later.",
         pauseAfterSec: 0.8,
       },
       {
         command: `sed -i 's|/workspace/app|/workspace/logs|' scan.sh && grep -rn "ERROR" logs/`,
         label: "Verify log errors",
+        caption: "Confirm the real ERROR count across logs before rewriting the script.",
         pauseAfterSec: 0.8,
       },
       {
         command: `cat <<'EOF' > scan.sh\n${FIXED_SCRIPT.trimEnd()}\nEOF\nbash scan.sh`,
         label: "Patch & re-run",
+        caption: "Take over here or run vi /workspace/scan.sh to try your own fix.",
         pauseAfterSec: 0.9,
       },
     ],

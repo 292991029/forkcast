@@ -27,6 +27,7 @@ export interface Checkpoint {
   env: Record<string, string>;
   fsDiff: FsDiff;
   label?: string;
+  caption?: string;
 }
 
 export type CastEvent = [timeSec: number, type: "o" | "c", data: string];
@@ -418,6 +419,9 @@ function validateTimeline(
       }
       if (cp.label !== undefined && typeof cp.label !== "string") {
         errors.push(`${prefix}.label must be a string.`);
+      }
+      if (cp.caption !== undefined && typeof cp.caption !== "string") {
+        errors.push(`${prefix}.caption must be a string.`);
       }
     }
   }

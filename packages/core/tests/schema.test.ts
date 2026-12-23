@@ -196,4 +196,18 @@ describe("validateCast", () => {
       expect(resMany.errors.some((e) => e.includes("meta.suggestions"))).toBe(true);
     }
   });
+
+  it("validates optional checkpoint caption when present", () => {
+    const good = makeValidCast();
+    good.checkpoints[0].caption = "Why we use -r with jq";
+    expect(validateCast(good).ok).toBe(true);
+
+    const bad = makeValidCast();
+    (bad.checkpoints[0] as unknown as { caption: number }).caption = 123;
+    const res = validateCast(bad);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes("caption"))).toBe(true);
+    }
+  });
 });

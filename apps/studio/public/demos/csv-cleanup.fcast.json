@@ -6,7 +6,7 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T08:02:09.241Z",
+    "createdAt": "2026-12-23T10:40:38.193Z",
     "prompt": "data@forkcast:{cwd}$ ",
     "challenge": {
       "goal": "Create /workspace/north-only.csv containing only header + north region rows from clean.csv",
@@ -42,7 +42,8 @@
         "set": {},
         "delete": []
       },
-      "label": "Inspect raw CSV"
+      "label": "Inspect raw CSV",
+      "caption": "Spot extra spaces, mixed casing, duplicates, and N/A rows first."
     },
     {
       "id": "cp-2",
@@ -59,7 +60,8 @@
         },
         "delete": []
       },
-      "label": "Drop N/A and normalize"
+      "label": "Drop N/A and normalize",
+      "caption": "Strip missing amounts, trim spaces around commas, and lowercase everything."
     },
     {
       "id": "cp-3",
@@ -76,7 +78,8 @@
         },
         "delete": []
       },
-      "label": "Deduplicate records"
+      "label": "Deduplicate records",
+      "caption": "Keep the header fixed while sorting and deduplicating only the body rows."
     },
     {
       "id": "cp-4",
@@ -91,7 +94,8 @@
         "set": {},
         "delete": []
       },
-      "label": "Revenue by region"
+      "label": "Revenue by region",
+      "caption": "Skip row 1 (NR>1) and accumulate column 4 grouped by region in awk."
     }
   ],
   "events": [

@@ -124,9 +124,13 @@ export class ForkCastElement extends HTMLElement {
   private checkpointsEl!: HTMLElement;
   private speedBtn!: HTMLButtonElement;
   private shareBtn!: HTMLButtonElement;
+  private keysToggleBtn!: HTMLButtonElement;
   private takeOverBtn!: HTMLButtonElement;
   private resetFrameBtn!: HTMLButtonElement;
   private returnBtn!: HTMLButtonElement;
+  private captionBarEl!: HTMLElement;
+  private touchKeysEl!: HTMLElement;
+  private touchKeysForced = false;
   private suggestionsBarEl!: HTMLElement;
   private suggestionsChipsEl!: HTMLElement;
   private shellEl!: HTMLElement;
@@ -299,6 +303,15 @@ export class ForkCastElement extends HTMLElement {
           <pre class="fc-file-preview">Select a file to preview.</pre>
         </aside>
       </div>
+      <div class="fc-caption-bar fc-hidden" aria-live="polite"></div>
+      <div class="fc-touch-keys fc-hidden" aria-label="Quick terminal keys">
+        <button type="button" class="fc-key-pill" data-seq="\x1b">ESC</button>
+        <button type="button" class="fc-key-pill" data-seq="\t">TAB</button>
+        <button type="button" class="fc-key-pill" data-seq="\x03">Ctrl+C</button>
+        <button type="button" class="fc-key-pill" data-seq="\x1b[A">↑</button>
+        <button type="button" class="fc-key-pill" data-seq="\x1b[B">↓</button>
+        <button type="button" class="fc-key-pill" data-seq="\r">Enter</button>
+      </div>
       <div class="fc-controls">
         <button type="button" class="fc-btn fc-play" title="Play / Pause">▶ Play</button>
         <span class="fc-time">00:00 / 00:00</span>
@@ -311,6 +324,7 @@ export class ForkCastElement extends HTMLElement {
         <div class="fc-actions-right">
           <button type="button" class="fc-btn fc-speed" title="Playback speed">1x</button>
           <button type="button" class="fc-btn fc-share" title="Copy link to current frame">🔗</button>
+          <button type="button" class="fc-btn fc-keys-toggle fc-hidden" title="Toggle quick terminal keys">⌨</button>
           <button type="button" class="fc-btn primary fc-takeover">⚡ Take Over</button>
           <button type="button" class="fc-btn fc-reset fc-hidden">↺ Reset Frame</button>
           <button type="button" class="fc-btn live-action fc-return fc-hidden">← Return to Cast</button>
@@ -353,9 +367,12 @@ export class ForkCastElement extends HTMLElement {
     this.checkpointsEl = shell.querySelector(".fc-checkpoints")!;
     this.speedBtn = shell.querySelector(".fc-speed")!;
     this.shareBtn = shell.querySelector(".fc-share")!;
+    this.keysToggleBtn = shell.querySelector(".fc-keys-toggle")!;
     this.takeOverBtn = shell.querySelector(".fc-takeover")!;
     this.resetFrameBtn = shell.querySelector(".fc-reset")!;
     this.returnBtn = shell.querySelector(".fc-return")!;
+    this.captionBarEl = shell.querySelector(".fc-caption-bar")!;
+    this.touchKeysEl = shell.querySelector(".fc-touch-keys")!;
     this.suggestionsBarEl = shell.querySelector(".fc-suggestions")!;
     this.suggestionsChipsEl = shell.querySelector(".fc-suggestions-chips")!;
 
@@ -392,6 +409,25 @@ export class ForkCastElement extends HTMLElement {
 
     this.filesRefreshBtn.addEventListener("click", () => {
       void this.refreshFilesDrawer();
+    });
+
+    this.keysToggleBtn.addEventListener("click", () => {
+      this.touchKeysForced = !this.touchKeysForced;
+      const isLive = this.controller?.state.mode === "LIVE_TAKEOVER";
+      this.touchKeysEl.classList.toggle("forced", isLive && this.touchKeysForced);
+    });
+
+    this.touchKeysEl.querySelectorAll<HTMLButtonElement>(".fc-key-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.seq ?? "";
+        const seq = raw
+          .replace(/\\x1b/g, "\x1b")
+          .replace(/\\x03/g, "\x03")
+          .replace(/\\t/g, "\t")
+          .replace(/\\r/g, "\r");
+        void this.controller?.handleTerminalInput(seq);
+        this.term?.focus();
+      });
     });
 
     this.challengeHintBtn.addEventListener("click", () => {
@@ -790,7 +826,19 @@ export class ForkCastElement extends HTMLElement {
     this.takeOverBtn.textContent = isLoading ? "Loading WASM…" : "⚡ Take Over";
 
     this.resetFrameBtn.classList.toggle("fc-hidden", !isLive);
+    this.keysToggleBtn.classList.toggle("fc-hidden", !isLive);
     this.returnBtn.classList.toggle("fc-hidden", !isLive && !isLoading);
+
+    this.touchKeysEl.classList.toggle("fc-hidden", !isLive);
+    this.touchKeysEl.classList.toggle("live", isLive);
+    this.touchKeysEl.classList.toggle("forced", isLive && this.touchKeysForced);
+
+    if (snap.activeCaption) {
+      this.captionBarEl.classList.remove("fc-hidden");
+      this.captionBarEl.textContent = `💬 ${snap.activeCaption}`;
+    } else {
+      this.captionBarEl.classList.add("fc-hidden");
+    }
 
     this.badgeEl.className = `fc-badge ${isLive ? "live" : isLoading ? "loading" : "replay"}`;
     this.badgeTextEl.textContent = isLive

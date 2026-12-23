@@ -61,24 +61,28 @@ export const csvCleanupDemo: FlagshipDemoMeta = {
       {
         command: "cat raw-sales.csv",
         label: "Inspect raw CSV",
+        caption: "Spot extra spaces, mixed casing, duplicates, and N/A rows first.",
         pauseAfterSec: 0.7,
       },
       {
         command:
           "grep -v ',N/A$' raw-sales.csv | sed 's/ *, */,/g' | tr 'A-Z' 'a-z' > normalized.csv && cat normalized.csv",
         label: "Drop N/A and normalize",
+        caption: "Strip missing amounts, trim spaces around commas, and lowercase everything.",
         pauseAfterSec: 0.8,
       },
       {
         command:
           "(head -n 1 normalized.csv; tail -n +2 normalized.csv | sort -u) > clean.csv && wc -l raw-sales.csv clean.csv",
         label: "Deduplicate records",
+        caption: "Keep the header fixed while sorting and deduplicating only the body rows.",
         pauseAfterSec: 0.8,
       },
       {
         command:
           "awk -F, 'NR>1 {sum[$2]+=$4} END {for (r in sum) printf \"%-6s $%.2f\\n\", r, sum[r]}' clean.csv | sort",
         label: "Revenue by region",
+        caption: "Skip row 1 (NR>1) and accumulate column 4 grouped by region in awk.",
         pauseAfterSec: 0.8,
       },
     ],

@@ -71,6 +71,7 @@ Optional add-ons live in isolated subdirectories under [`extensions/`](./extensi
 - [`extensions/plugin-mock-http`](./extensions/plugin-mock-http/README.md) — Mountable offline `curl` plugin for interactive API tutorials.
 - [`extensions/vitepress-plugin`](./extensions/vitepress-plugin/README.md) — Zero-dependency `markdown-it` / VitePress fence plugin for ```` ```forkcast ```` blocks.
 - [`extensions/github-action`](./extensions/github-action/README.md) — Composite GitHub Action for CI Docs-as-Tests.
+- [`extensions/submission-grader`](./extensions/submission-grader/README.md) — Tamper-proof `.fcast` branch grader CLI for homework & interviews (`forkcast-grade`).
 
 ## License
 

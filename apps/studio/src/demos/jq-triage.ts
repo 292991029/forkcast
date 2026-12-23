@@ -65,24 +65,28 @@ export const jqTriageDemo: FlagshipDemoMeta = {
       {
         command: "ls -la && wc -l api.jsonl",
         label: "Inspect workspace",
+        caption: "Check the JSON Lines log size before writing filters.",
         pauseAfterSec: 0.6,
       },
       {
         command:
           "jq -r 'select(.status >= 500) | \"\\(.status) \\(.service) \\(.path) (\\(.ms)ms)\"' api.jsonl",
         label: "Filter 5xx errors",
+        caption: "Use jq select() to isolate server errors and print key fields in one line.",
         pauseAfterSec: 0.9,
       },
       {
         command:
           "jq -r 'select(.status >= 500) | .err' api.jsonl | sort | uniq -c | sort -rn > errors-summary.txt && cat errors-summary.txt",
         label: "Aggregate root causes",
+        caption: "Sort before uniq -c so identical error codes collapse into counts.",
         pauseAfterSec: 0.9,
       },
       {
         command:
           "jq -r 'select(.service==\"checkout\" and .status==500) | .ms' api.jsonl | awk '{s+=$1; n++} END {printf \"checkout 500 avg latency: %.0fms (%d hits)\\n\", s/n, n}'",
         label: "Compute avg latency",
+        caption: "Pipe latency numbers into awk to calculate the average impact on checkout.",
         pauseAfterSec: 0.8,
       },
     ],

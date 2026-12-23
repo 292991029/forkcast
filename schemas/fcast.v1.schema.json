@@ -247,6 +247,9 @@
         },
         "label": {
           "type": "string"
+        },
+        "caption": {
+          "type": "string"
         }
       }
     },

@@ -80,6 +80,7 @@ export class CastRecorder {
     exitCode: number,
     nextState: SandboxState,
     label?: string,
+    caption?: string,
   ): Checkpoint {
     const timeSec = this.nextTimestamp();
     const clonedNext = cloneState(nextState);
@@ -100,6 +101,7 @@ export class CastRecorder {
       env: { ...clonedNext.env },
       fsDiff,
       ...(label !== undefined ? { label } : {}),
+      ...(caption !== undefined ? { caption } : {}),
     };
     this.checkpoints.push(checkpoint);
     this.events.push([timeSec, "c", id]);
@@ -158,6 +160,7 @@ export class CastRecorder {
 export interface ScriptStep {
   command: string;
   label?: string;
+  caption?: string;
   expectExitCode?: number;
   pauseBeforeSec?: number;
   pauseAfterSec?: number;
@@ -238,7 +241,13 @@ export async function compileScriptToCast(
 
       const nextState = await session.getState();
       cwd = nextState.cwd;
-      recorder.recordCommandComplete(step.command, execRes.exitCode, nextState, step.label);
+      recorder.recordCommandComplete(
+        step.command,
+        execRes.exitCode,
+        nextState,
+        step.label,
+        step.caption,
+      );
 
       if (i < spec.steps.length - 1 || pauseAfter > 0) {
         recorder.recordOutput(`\x1b[36m${formatPrompt(promptTemplate, cwd)}\x1b[0m`);

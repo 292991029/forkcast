@@ -1,6 +1,6 @@
 # ForkCast 使用说明书
 
-[English](./README.md) · 简体中文 · [分支录像指南](./docs/分支录像.md) · [后续开发建议](./docs/roadmap.md) · [修复与建议](./修复与建议.md)
+[English](./README.md) · 简体中文 · [分支录像指南](./docs/分支录像.md) · [后续开发建议](./docs/ROADMAP.md) · [修复与建议](./修复与建议.md)
 
 > **像 `asciinema` 一样轻量嵌入静态博客和开源文档，但读者可以在任意一帧暂停并「接管终端」，原地进入一个装好当下文件、目录与环境变量的浏览器端 WebAssembly Bash 沙盒。**
 >
@@ -174,6 +174,7 @@ npm run build:demos --workspace=@forkcast/studio   # 用真实 WASM 重新生成
 - [`extensions/plugin-mock-http`](./extensions/plugin-mock-http/README.md) — 可挂载的离线 `curl` 模拟插件，支持构建可交互 API / SDK 教程。
 - [`extensions/vitepress-plugin`](./extensions/vitepress-plugin/README.md) — 零依赖 VitePress / `markdown-it` 插件，直接把 ```` ```forkcast ```` 代码块渲染为 `<fork-cast>`。
 - [`extensions/github-action`](./extensions/github-action/README.md) — CI「文档即测试」Composite GitHub Action。
+- [`extensions/submission-grader`](./extensions/submission-grader/README.md) — 防篡改的作业/面试 `.fcast` 分支批改与复盘 CLI（`forkcast-grade`）。
 
 ## 6. 开源协议
 
