@@ -33,6 +33,12 @@ export interface Checkpoint {
 
 export type CastEvent = [timeSec: number, type: "o" | "c", data: string];
 
+export interface CastChallenge {
+  goal: string;
+  verify: string;
+  hint?: string;
+}
+
 export interface ForkCastMeta {
   title: string;
   description?: string;
@@ -42,6 +48,7 @@ export interface ForkCastMeta {
   createdAt: string;
   author?: string;
   prompt?: string;
+  challenge?: CastChallenge;
 }
 
 export interface ForkCastFile {
@@ -149,6 +156,21 @@ export function validateCast(input: unknown): ValidationResult {
     }
     if (meta.prompt !== undefined && typeof meta.prompt !== "string") {
       errors.push("meta.prompt must be a string.");
+    }
+    if (meta.challenge !== undefined) {
+      if (!isPlainObject(meta.challenge)) {
+        errors.push("meta.challenge must be an object with goal and verify strings.");
+      } else {
+        if (typeof meta.challenge.goal !== "string" || meta.challenge.goal.trim().length === 0) {
+          errors.push("meta.challenge.goal must be a non-empty string.");
+        }
+        if (typeof meta.challenge.verify !== "string" || meta.challenge.verify.trim().length === 0) {
+          errors.push("meta.challenge.verify must be a non-empty string.");
+        }
+        if (meta.challenge.hint !== undefined && typeof meta.challenge.hint !== "string") {
+          errors.push("meta.challenge.hint must be a string.");
+        }
+      }
     }
   }
 

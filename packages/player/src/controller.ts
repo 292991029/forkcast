@@ -1,13 +1,17 @@
 import {
   CastClock,
+  fileEntriesEqual,
   formatPrompt,
   normalizeNewlines,
   reconstructStateAt,
+  type CastChallenge,
   type Checkpoint,
+  type FileEntry,
   type ForkCastFile,
   type PtySession,
   type SandboxAdapter,
   type SandboxSession,
+  type VerifyResult,
 } from "@forkcast/core";
 import { LineEditor } from "./line-editor.js";
 
@@ -18,8 +22,20 @@ export type PlayerMode =
   | "LOADING_SANDBOX"
   | "LIVE_TAKEOVER";
 
+export type FileChangeKind = "unchanged" | "added" | "modified" | "deleted";
+
+export interface WorkspaceFileItem {
+  path: string;
+  entry: FileEntry | null;
+  status: FileChangeKind;
+}
+
+export type ChallengeStatus = "idle" | "checking" | "passed" | "failed";
+
 export interface LoadOptions {
   posterTimeSec?: number | "auto" | null;
+  startAtSec?: number | null;
+  autoTakeOver?: boolean;
 }
 
 export interface PlayerSnapshot {
@@ -34,6 +50,10 @@ export interface PlayerSnapshot {
   cwd: string;
   isPtyMode: boolean;
   hasPoster: boolean;
+  fileCount: number;
+  challenge: CastChallenge | null;
+  challengeStatus: ChallengeStatus;
+  challengeMessage: string | null;
 }
 
 export interface TerminalSink {
@@ -70,6 +90,10 @@ export class PlayerController {
   private speed = 1;
   private takeOverEpoch = 0;
   private posterRendered = false;
+  private liveBaseFiles: Record<string, FileEntry> = {};
+  private liveFileCount = 0;
+  private challengeStatus: ChallengeStatus = "idle";
+  private challengeMessage: string | null = null;
 
   constructor(
     sink: TerminalSink,
@@ -88,9 +112,13 @@ export class PlayerController {
   }
 
   get state(): PlayerSnapshot {
+    const currentTime = this.clock ? this.clock.currentTime : 0;
+    const replayFileCount = this.cast
+      ? Object.keys(reconstructStateAt(this.cast, this.mode === "LIVE_TAKEOVER" ? this.pausedAtSec : currentTime).state.files).length
+      : 0;
     return {
       mode: this.mode,
-      currentTime: this.clock ? this.clock.currentTime : 0,
+      currentTime,
       duration: this.clock ? this.clock.duration : 0,
       speed: this.speed,
       loadingMessage: this.loadingMessage,
@@ -100,6 +128,10 @@ export class PlayerController {
       cwd: this.currentCwd,
       isPtyMode: this.ptySession !== null,
       hasPoster: this.posterRendered && this.mode === "IDLE",
+      fileCount: this.mode === "LIVE_TAKEOVER" ? this.liveFileCount : replayFileCount,
+      challenge: this.cast?.meta.challenge ?? null,
+      challengeStatus: this.challengeStatus,
+      challengeMessage: this.challengeMessage,
     };
   }
 
@@ -115,6 +147,10 @@ export class PlayerController {
     this.activeCheckpointIndex = -1;
     this.currentCwd = cast.initialState.cwd;
     this.posterRendered = false;
+    this.liveBaseFiles = {};
+    this.liveFileCount = Object.keys(cast.initialState.files).length;
+    this.challengeStatus = "idle";
+    this.challengeMessage = null;
     this.mode = "IDLE";
 
     this.sink.reset();
@@ -139,20 +175,31 @@ export class PlayerController {
     });
     this.clock.setSpeed(this.speed);
 
-    const posterOpt = options.posterTimeSec;
-    if (posterOpt !== undefined && posterOpt !== null) {
-      const target =
-        posterOpt === "auto"
-          ? cast.checkpoints[0]?.timeSec ?? Math.min(this.clock.duration, 2)
-          : Math.max(0, Math.min(this.clock.duration, posterOpt));
-      if (target > 0) {
-        this.posterRendered = true;
-        this.clock.replayTo(target);
-        this.pausedAtSec = target;
+    if (options.startAtSec !== undefined && options.startAtSec !== null && Number.isFinite(options.startAtSec)) {
+      const target = Math.max(0, Math.min(this.clock.duration, options.startAtSec));
+      this.clock.replayTo(target);
+      this.pausedAtSec = target;
+      this.mode = target > 0 ? "PAUSED" : "IDLE";
+    } else {
+      const posterOpt = options.posterTimeSec;
+      if (posterOpt !== undefined && posterOpt !== null) {
+        const target =
+          posterOpt === "auto"
+            ? cast.checkpoints[0]?.timeSec ?? Math.min(this.clock.duration, 2)
+            : Math.max(0, Math.min(this.clock.duration, posterOpt));
+        if (target > 0) {
+          this.posterRendered = true;
+          this.clock.replayTo(target);
+          this.pausedAtSec = target;
+        }
       }
     }
 
     this.emit();
+
+    if (options.autoTakeOver) {
+      void this.takeOver();
+    }
   }
 
   play(): void {
@@ -256,6 +303,10 @@ export class PlayerController {
       this.activeCheckpoint = reconstructed.checkpoint;
       this.activeCheckpointIndex = reconstructed.checkpointIndex;
       this.currentCwd = reconstructed.state.cwd;
+      this.liveBaseFiles = structuredClone(reconstructed.state.files);
+      this.liveFileCount = Object.keys(this.liveBaseFiles).length;
+      this.challengeStatus = "idle";
+      this.challengeMessage = null;
       this.editor.setHistory(reconstructed.historyCommands);
       this.updateEditorPrompt();
 
@@ -326,6 +377,10 @@ export class PlayerController {
       this.activeCheckpoint = reconstructed.checkpoint;
       this.activeCheckpointIndex = reconstructed.checkpointIndex;
       this.currentCwd = reconstructed.state.cwd;
+      this.liveBaseFiles = structuredClone(reconstructed.state.files);
+      this.liveFileCount = Object.keys(this.liveBaseFiles).length;
+      this.challengeStatus = "idle";
+      this.challengeMessage = null;
       this.editor.setHistory(reconstructed.historyCommands);
       this.updateEditorPrompt();
       this.sink.write(
@@ -357,9 +412,103 @@ export class PlayerController {
     this.loadingMessage = null;
     this.activeCheckpoint = null;
     this.activeCheckpointIndex = -1;
+    this.challengeStatus = "idle";
+    this.challengeMessage = null;
     this.mode = "PAUSED";
     this.clock.replayTo(this.pausedAtSec);
     this.emit();
+  }
+
+  async getWorkspaceFiles(): Promise<WorkspaceFileItem[]> {
+    if (!this.cast) return [];
+    let currentFiles: Record<string, FileEntry>;
+    let baseFiles: Record<string, FileEntry>;
+
+    if (this.mode === "LIVE_TAKEOVER") {
+      baseFiles = this.liveBaseFiles;
+      if (this.ptySession?.readFiles) {
+        currentFiles = await this.ptySession.readFiles();
+      } else if (this.session) {
+        const st = await this.session.getState();
+        currentFiles = st.files;
+      } else {
+        currentFiles = { ...baseFiles };
+      }
+      this.liveFileCount = Object.keys(currentFiles).length;
+    } else {
+      const t = this.clock ? this.clock.currentTime : 0;
+      const cur = reconstructStateAt(this.cast, t);
+      currentFiles = cur.state.files;
+      if (cur.checkpointIndex > 0) {
+        const prevCp = this.cast.checkpoints[cur.checkpointIndex - 1];
+        baseFiles = reconstructStateAt(this.cast, prevCp.timeSec).state.files;
+      } else if (cur.checkpointIndex === 0) {
+        baseFiles = this.cast.initialState.files;
+      } else {
+        baseFiles = cur.state.files;
+      }
+    }
+
+    const allPaths = Array.from(
+      new Set([...Object.keys(baseFiles), ...Object.keys(currentFiles)])
+    ).sort();
+
+    return allPaths.map((path) => {
+      const prev = baseFiles[path];
+      const next = currentFiles[path];
+      if (prev === undefined && next !== undefined) {
+        return { path, entry: next, status: "added" as const };
+      }
+      if (prev !== undefined && next === undefined) {
+        return { path, entry: null, status: "deleted" as const };
+      }
+      if (prev !== undefined && next !== undefined && !fileEntriesEqual(prev, next)) {
+        return { path, entry: next, status: "modified" as const };
+      }
+      return { path, entry: next ?? null, status: "unchanged" as const };
+    });
+  }
+
+  async checkChallenge(): Promise<VerifyResult | null> {
+    const challenge = this.cast?.meta.challenge;
+    if (!challenge) return null;
+    if (this.mode !== "LIVE_TAKEOVER") {
+      await this.takeOver();
+      if ((this.mode as PlayerMode) !== "LIVE_TAKEOVER") return null;
+    }
+
+    this.challengeStatus = "checking";
+    this.challengeMessage = "Checking solution…";
+    this.emit();
+
+    let result: VerifyResult;
+    try {
+      if (this.ptySession?.verifyCommand) {
+        result = await this.ptySession.verifyCommand(challenge.verify);
+      } else if (this.session) {
+        const res = await this.session.execute(challenge.verify);
+        result = {
+          passed: res.exitCode === 0,
+          output: (res.stdout || res.stderr || "").trim(),
+          exitCode: res.exitCode,
+        };
+      } else {
+        result = { passed: false, output: "No active sandbox session.", exitCode: 1 };
+      }
+    } catch (err) {
+      result = {
+        passed: false,
+        output: err instanceof Error ? err.message : String(err),
+        exitCode: 1,
+      };
+    }
+
+    this.challengeStatus = result.passed ? "passed" : "failed";
+    this.challengeMessage = result.passed
+      ? result.output || "Challenge solved!"
+      : result.output || "Not quite yet — keep exploring and try again.";
+    this.emit();
+    return result;
   }
 
   async handleTerminalInput(data: string): Promise<void> {

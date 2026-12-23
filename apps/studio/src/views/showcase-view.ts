@@ -4,7 +4,13 @@ import { FLAGSHIP_DEMOS, type FlagshipDemoMeta } from "../demos/index.js";
 export function createShowcaseView(): HTMLElement {
   const root = document.createElement("section");
 
-  let activeDemo: FlagshipDemoMeta = FLAGSHIP_DEMOS[0];
+  const params = new URLSearchParams(window.location.search);
+  const initialDemoId = params.get("demo");
+  const initialTimeParam = params.get("t");
+  const initialTakeOver = params.get("takeover") === "1" || params.get("takeover") === "true";
+
+  let activeDemo: FlagshipDemoMeta =
+    FLAGSHIP_DEMOS.find((d) => d.id === initialDemoId) ?? FLAGSHIP_DEMOS[0];
 
   root.innerHTML = `
     <div class="hero">
@@ -32,10 +38,32 @@ export function createShowcaseView(): HTMLElement {
 
   const player = document.createElement("fork-cast") as ForkCastElement;
   player.setAttribute("theme", "tokyo-night");
+  if (initialTimeParam !== null && Number.isFinite(Number(initialTimeParam))) {
+    player.setAttribute("start-at", initialTimeParam);
+  }
+  if (initialTakeOver) {
+    player.setAttribute("auto-takeover", "true");
+  }
+  player.addEventListener("forkcast-share", (ev) => {
+    ev.preventDefault();
+    const detail = (ev as CustomEvent<{ timeSec: number; takeover: boolean }>).detail;
+    const shareUrl = new URL(window.location.href);
+    shareUrl.searchParams.set("demo", activeDemo.id);
+    shareUrl.searchParams.set("t", String(detail.timeSec));
+    if (detail.takeover) shareUrl.searchParams.set("takeover", "1");
+    else shareUrl.searchParams.delete("takeover");
+    void navigator.clipboard?.writeText(shareUrl.toString()).catch(() => {});
+  });
   playerSlot.appendChild(player);
 
+  let isFirstRender = true;
   const renderDemo = (demo: FlagshipDemoMeta) => {
     activeDemo = demo;
+    if (!isFirstRender) {
+      player.removeAttribute("start-at");
+      player.removeAttribute("auto-takeover");
+    }
+    isFirstRender = false;
     player.setAttribute("src", demo.castUrl);
 
     tabsEl.querySelectorAll<HTMLButtonElement>(".demo-card").forEach((card) => {

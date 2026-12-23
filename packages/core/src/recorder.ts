@@ -1,5 +1,6 @@
 import type { SandboxAdapter } from "./adapter.js";
 import type {
+  CastChallenge,
   CastEvent,
   Checkpoint,
   ForkCastFile,
@@ -15,6 +16,7 @@ export interface RecorderOptions {
   author?: string;
   prompt?: string;
   adapterId?: string;
+  challenge?: CastChallenge;
   now?: () => number;
 }
 
@@ -126,6 +128,9 @@ export class CastRecorder {
           ? { author: this.options.author }
           : {}),
         prompt: this.options.prompt ?? DEFAULT_PROMPT,
+        ...(this.options.challenge !== undefined
+          ? { challenge: { ...this.options.challenge } }
+          : {}),
       },
       initialState: cloneState(this.initialState),
       checkpoints: this.checkpoints.map((cp) => ({
@@ -160,6 +165,7 @@ export interface ScriptSpec {
   rows?: number;
   author?: string;
   prompt?: string;
+  challenge?: CastChallenge;
   initialState: SandboxState;
   steps: ScriptStep[];
 }
@@ -185,6 +191,7 @@ export async function compileScriptToCast(
     author: spec.author,
     prompt: promptTemplate,
     adapterId: adapter.id,
+    challenge: spec.challenge,
     now: () => virtualTime,
   });
 

@@ -32,6 +32,11 @@ export const csvCleanupDemo: FlagshipDemoMeta = {
     cols: 84,
     rows: 22,
     prompt: "data@forkcast:{cwd}$ ",
+    challenge: {
+      goal: "Create /workspace/north-only.csv containing only header + north region rows from clean.csv",
+      verify: "test -f /workspace/north-only.csv && grep -q 'north' /workspace/north-only.csv && ! grep -q 'south' /workspace/north-only.csv",
+      hint: "grep -E '^(date|.*,north,)' clean.csv > north-only.csv",
+    },
     initialState: {
       cwd: "/workspace",
       env: { LC_ALL: "C" },

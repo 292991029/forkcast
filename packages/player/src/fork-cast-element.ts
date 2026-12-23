@@ -6,7 +6,7 @@ import {
 } from "@forkcast/core";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import xtermCss from "@xterm/xterm/css/xterm.css?inline";
-import { PlayerController, type PlayerSnapshot } from "./controller.js";
+import { PlayerController, type PlayerSnapshot, type WorkspaceFileItem } from "./controller.js";
 import { PLAYER_STYLES } from "./styles.js";
 
 const THEMES: Record<string, ITheme> = {
@@ -65,7 +65,7 @@ function formatClock(sec: number): string {
 
 export class ForkCastElement extends HTMLElement {
   static get observedAttributes(): string[] {
-    return ["src", "autoplay", "theme", "poster"];
+    return ["src", "autoplay", "theme", "poster", "start-at", "auto-takeover"];
   }
 
   private readonly shadow: ShadowRoot;
@@ -75,15 +75,28 @@ export class ForkCastElement extends HTMLElement {
   private currentCast: ForkCastFile | null = null;
   private mounted = false;
   private fetchAbort: AbortController | null = null;
+  private drawerOpen = false;
+  private selectedFilePath: string | null = null;
+  private cachedFiles: WorkspaceFileItem[] = [];
+  private lastDrawerKey = "";
 
   // DOM refs
   private titleEl!: HTMLElement;
+  private filesToggleBtn!: HTMLButtonElement;
   private badgeEl!: HTMLElement;
   private badgeTextEl!: HTMLElement;
+  private challengeBarEl!: HTMLElement;
+  private challengeGoalEl!: HTMLElement;
+  private challengeStatusEl!: HTMLElement;
+  private challengeCheckBtn!: HTMLButtonElement;
   private bannerEl!: HTMLElement;
   private bannerTextEl!: HTMLElement;
   private bannerRetryBtn!: HTMLButtonElement;
   private termHostEl!: HTMLElement;
+  private filesDrawerEl!: HTMLElement;
+  private filesListEl!: HTMLElement;
+  private filePreviewEl!: HTMLElement;
+  private filesRefreshBtn!: HTMLButtonElement;
   private posterOverlayEl!: HTMLElement;
   private posterPlayBtn!: HTMLButtonElement;
   private posterTakeOverBtn!: HTMLButtonElement;
@@ -94,6 +107,7 @@ export class ForkCastElement extends HTMLElement {
   private fillEl!: HTMLElement;
   private checkpointsEl!: HTMLElement;
   private speedBtn!: HTMLButtonElement;
+  private shareBtn!: HTMLButtonElement;
   private takeOverBtn!: HTMLButtonElement;
   private resetFrameBtn!: HTMLButtonElement;
   private returnBtn!: HTMLButtonElement;
@@ -212,25 +226,43 @@ export class ForkCastElement extends HTMLElement {
           </div>
           <span class="fc-title">ForkCast Player</span>
         </div>
-        <span class="fc-badge replay">
-          <span class="fc-badge-dot"></span>
-          <span class="fc-badge-text">REPLAY</span>
-        </span>
+        <div class="fc-header-right">
+          <button type="button" class="fc-btn tiny fc-files-toggle" title="Toggle /workspace file inspector">📁 Files (0)</button>
+          <span class="fc-badge replay">
+            <span class="fc-badge-dot"></span>
+            <span class="fc-badge-text">REPLAY</span>
+          </span>
+        </div>
+      </div>
+      <div class="fc-challenge-bar fc-hidden">
+        <span class="fc-challenge-goal"></span>
+        <span class="fc-challenge-status fc-hidden"></span>
+        <button type="button" class="fc-btn tiny live-action fc-challenge-check">✓ Check Solution</button>
       </div>
       <div class="fc-banner info" hidden>
         <span class="fc-banner-text"></span>
         <button type="button" class="fc-btn fc-banner-retry fc-hidden">Retry</button>
       </div>
-      <div class="fc-terminal-wrap">
-        <div class="fc-term-host"></div>
-        <div class="fc-poster-overlay fc-hidden">
-          <div class="fc-poster-actions">
-            <button type="button" class="fc-poster-btn fc-poster-play">▶ Play Replay</button>
-            <button type="button" class="fc-poster-btn takeover fc-poster-takeover">⚡ Take Over Here</button>
+      <div class="fc-main-area">
+        <div class="fc-terminal-wrap">
+          <div class="fc-term-host"></div>
+          <div class="fc-poster-overlay fc-hidden">
+            <div class="fc-poster-actions">
+              <button type="button" class="fc-poster-btn fc-poster-play">▶ Play Replay</button>
+              <button type="button" class="fc-poster-btn takeover fc-poster-takeover">⚡ Take Over Here</button>
+            </div>
+            <span class="fc-poster-hint">Space: play/pause · ←/→: seek · T: take over in live WASM PTY</span>
           </div>
-          <span class="fc-poster-hint">Space: play/pause · ←/→: seek · T: take over in live WASM PTY</span>
+          <div class="fc-error-panel fc-hidden"></div>
         </div>
-        <div class="fc-error-panel fc-hidden"></div>
+        <aside class="fc-files-drawer fc-hidden" aria-label="Workspace files">
+          <div class="fc-files-header">
+            <span>/workspace</span>
+            <button type="button" class="fc-btn tiny fc-files-refresh" title="Refresh files">↻</button>
+          </div>
+          <div class="fc-files-list"></div>
+          <pre class="fc-file-preview">Select a file to preview.</pre>
+        </aside>
       </div>
       <div class="fc-controls">
         <button type="button" class="fc-btn fc-play" title="Play / Pause">▶ Play</button>
@@ -243,6 +275,7 @@ export class ForkCastElement extends HTMLElement {
         </div>
         <div class="fc-actions-right">
           <button type="button" class="fc-btn fc-speed" title="Playback speed">1x</button>
+          <button type="button" class="fc-btn fc-share" title="Copy link to current frame">🔗</button>
           <button type="button" class="fc-btn primary fc-takeover">⚡ Take Over</button>
           <button type="button" class="fc-btn fc-reset fc-hidden">↺ Reset Frame</button>
           <button type="button" class="fc-btn live-action fc-return fc-hidden">← Return to Cast</button>
@@ -253,12 +286,21 @@ export class ForkCastElement extends HTMLElement {
     this.shadow.appendChild(shell);
     this.shellEl = shell;
     this.titleEl = shell.querySelector(".fc-title")!;
+    this.filesToggleBtn = shell.querySelector(".fc-files-toggle")!;
     this.badgeEl = shell.querySelector(".fc-badge")!;
     this.badgeTextEl = shell.querySelector(".fc-badge-text")!;
+    this.challengeBarEl = shell.querySelector(".fc-challenge-bar")!;
+    this.challengeGoalEl = shell.querySelector(".fc-challenge-goal")!;
+    this.challengeStatusEl = shell.querySelector(".fc-challenge-status")!;
+    this.challengeCheckBtn = shell.querySelector(".fc-challenge-check")!;
     this.bannerEl = shell.querySelector(".fc-banner")!;
     this.bannerTextEl = shell.querySelector(".fc-banner-text")!;
     this.bannerRetryBtn = shell.querySelector(".fc-banner-retry")!;
     this.termHostEl = shell.querySelector(".fc-term-host")!;
+    this.filesDrawerEl = shell.querySelector(".fc-files-drawer")!;
+    this.filesListEl = shell.querySelector(".fc-files-list")!;
+    this.filePreviewEl = shell.querySelector(".fc-file-preview")!;
+    this.filesRefreshBtn = shell.querySelector(".fc-files-refresh")!;
     this.posterOverlayEl = shell.querySelector(".fc-poster-overlay")!;
     this.posterPlayBtn = shell.querySelector(".fc-poster-play")!;
     this.posterTakeOverBtn = shell.querySelector(".fc-poster-takeover")!;
@@ -269,6 +311,7 @@ export class ForkCastElement extends HTMLElement {
     this.fillEl = shell.querySelector(".fc-fill")!;
     this.checkpointsEl = shell.querySelector(".fc-checkpoints")!;
     this.speedBtn = shell.querySelector(".fc-speed")!;
+    this.shareBtn = shell.querySelector(".fc-share")!;
     this.takeOverBtn = shell.querySelector(".fc-takeover")!;
     this.resetFrameBtn = shell.querySelector(".fc-reset")!;
     this.returnBtn = shell.querySelector(".fc-return")!;
@@ -295,6 +338,53 @@ export class ForkCastElement extends HTMLElement {
     this.takeOverBtn.addEventListener("focus", triggerPrefetch);
     this.posterTakeOverBtn.addEventListener("pointerenter", triggerPrefetch);
     this.posterTakeOverBtn.addEventListener("focus", triggerPrefetch);
+
+    this.filesToggleBtn.addEventListener("click", () => {
+      this.drawerOpen = !this.drawerOpen;
+      this.filesDrawerEl.classList.toggle("fc-hidden", !this.drawerOpen);
+      if (this.drawerOpen) {
+        void this.refreshFilesDrawer();
+      }
+    });
+
+    this.filesRefreshBtn.addEventListener("click", () => {
+      void this.refreshFilesDrawer();
+    });
+
+    this.challengeCheckBtn.addEventListener("click", () => {
+      void this.controller?.checkChallenge().then(() => {
+        if (this.drawerOpen) void this.refreshFilesDrawer();
+      });
+    });
+
+    this.shareBtn.addEventListener("click", async () => {
+      const state = this.controller?.state;
+      if (!state) return;
+      const timeSec = Math.round(state.currentTime * 10) / 10;
+      const takeover = state.mode === "LIVE_TAKEOVER";
+      const event = new CustomEvent("forkcast-share", {
+        detail: { timeSec, takeover },
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      const notHandled = this.dispatchEvent(event);
+      if (notHandled) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("t", String(timeSec));
+        if (takeover) url.searchParams.set("takeover", "1");
+        else url.searchParams.delete("takeover");
+        try {
+          await navigator.clipboard.writeText(url.toString());
+        } catch {
+          // ignore clipboard errors in restricted environments
+        }
+      }
+      this.shareBtn.textContent = "✓";
+      setTimeout(() => {
+        this.shareBtn.textContent = "🔗";
+      }, 1200);
+    });
 
     this.takeOverBtn.addEventListener("click", () => void this.controller?.takeOver());
     this.posterPlayBtn.addEventListener("click", () => this.controller?.play());
@@ -364,7 +454,11 @@ export class ForkCastElement extends HTMLElement {
     });
     term.open(this.termHostEl);
     term.onData((data) => {
-      void this.controller?.handleTerminalInput(data);
+      void this.controller?.handleTerminalInput(data).then(() => {
+        if (this.drawerOpen && (data.includes("\r") || data.includes("\n"))) {
+          void this.refreshFilesDrawer();
+        }
+      });
     });
     this.term = term;
   }
@@ -431,18 +525,90 @@ export class ForkCastElement extends HTMLElement {
     );
     const posterAttr = this.getAttribute("poster");
     const autoplay = this.getAttribute("autoplay") === "true";
+    const startAtAttr = this.getAttribute("start-at");
+    const parsedStart = startAtAttr !== null ? Number(startAtAttr) : NaN;
+    const startAtSec = Number.isFinite(parsedStart) && parsedStart >= 0 ? parsedStart : null;
+    const autoTakeOver = this.getAttribute("auto-takeover") === "true";
+
     let posterTimeSec: number | "auto" | null = "auto";
-    if (autoplay || posterAttr === "none" || posterAttr === "false") {
+    if (autoplay || startAtSec !== null || autoTakeOver || posterAttr === "none" || posterAttr === "false") {
       posterTimeSec = null;
     } else if (posterAttr && posterAttr !== "auto") {
       const parsed = Number(posterAttr);
       posterTimeSec = Number.isFinite(parsed) && parsed >= 0 ? parsed : "auto";
     }
-    this.controller.load(cast, { posterTimeSec });
+    this.lastDrawerKey = "";
+    this.selectedFilePath = null;
+    this.controller.load(cast, { posterTimeSec, startAtSec, autoTakeOver });
     this.renderCheckpointDots(cast);
 
-    if (autoplay) {
+    if (autoplay && !autoTakeOver) {
       this.controller.play();
+    }
+  }
+
+  private async refreshFilesDrawer(): Promise<void> {
+    if (!this.controller) return;
+    const items = await this.controller.getWorkspaceFiles();
+    this.cachedFiles = items;
+    this.filesToggleBtn.textContent = `📁 Files (${items.filter((i) => i.status !== "deleted").length})`;
+    this.filesListEl.innerHTML = "";
+
+    if (items.length === 0) {
+      this.filePreviewEl.textContent = "(workspace is empty)";
+      return;
+    }
+
+    if (!this.selectedFilePath || !items.some((i) => i.path === this.selectedFilePath)) {
+      const preferred = items.find((i) => i.status !== "unchanged" && i.entry !== null) ?? items.find((i) => i.entry !== null) ?? items[0];
+      this.selectedFilePath = preferred.path;
+    }
+
+    for (const item of items) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = `fc-file-row ${item.path === this.selectedFilePath ? "active" : ""} ${item.status === "deleted" ? "deleted" : ""}`;
+      const shortPath = item.path.replace(/^\/workspace\//, "");
+      const pathSpan = document.createElement("span");
+      pathSpan.className = "fc-file-path";
+      pathSpan.textContent = shortPath;
+      pathSpan.title = item.path;
+      row.appendChild(pathSpan);
+
+      if (item.status !== "unchanged") {
+        const badge = document.createElement("span");
+        badge.className = `fc-file-badge ${item.status}`;
+        badge.textContent = item.status === "added" ? "+" : item.status === "modified" ? "~" : "-";
+        row.appendChild(badge);
+      }
+
+      row.addEventListener("click", () => {
+        this.selectedFilePath = item.path;
+        this.renderSelectedFilePreview();
+        this.filesListEl.querySelectorAll(".fc-file-row").forEach((el, idx) => {
+          el.classList.toggle("active", this.cachedFiles[idx]?.path === item.path);
+        });
+      });
+      this.filesListEl.appendChild(row);
+    }
+
+    this.renderSelectedFilePreview();
+  }
+
+  private renderSelectedFilePreview(): void {
+    const item = this.cachedFiles.find((i) => i.path === this.selectedFilePath);
+    if (!item) {
+      this.filePreviewEl.textContent = "Select a file to preview.";
+      return;
+    }
+    if (item.entry === null) {
+      this.filePreviewEl.textContent = `[deleted in this step]\n${item.path}`;
+      return;
+    }
+    if (typeof item.entry === "string") {
+      this.filePreviewEl.textContent = item.entry.length > 0 ? item.entry : "(empty file)";
+    } else {
+      this.filePreviewEl.textContent = `[binary · ${Math.round((item.entry.data.length * 3) / 4)} bytes]`;
     }
   }
 
@@ -496,6 +662,42 @@ export class ForkCastElement extends HTMLElement {
         : "REPLAY";
 
     this.posterOverlayEl.classList.toggle("fc-hidden", !snap.hasPoster);
+    this.filesToggleBtn.textContent = `📁 Files (${snap.fileCount})`;
+
+    if (snap.challenge) {
+      this.challengeBarEl.classList.remove("fc-hidden");
+      this.challengeBarEl.className = `fc-challenge-bar ${snap.challengeStatus === "passed" ? "passed" : snap.challengeStatus === "failed" ? "failed" : ""}`;
+      this.challengeGoalEl.textContent = `🎯 ${snap.challenge.goal}`;
+      this.challengeCheckBtn.disabled = snap.challengeStatus === "checking" || isLoading;
+      this.challengeCheckBtn.textContent =
+        snap.challengeStatus === "checking" ? "Checking…" : "✓ Check Solution";
+
+      if (snap.challengeStatus === "idle") {
+        this.challengeStatusEl.classList.add("fc-hidden");
+      } else {
+        this.challengeStatusEl.classList.remove("fc-hidden");
+        this.challengeStatusEl.className = `fc-challenge-status ${snap.challengeStatus}`;
+        if (snap.challengeStatus === "passed") {
+          this.challengeStatusEl.textContent = "✓ Solved!";
+        } else if (snap.challengeStatus === "failed") {
+          this.challengeStatusEl.textContent = snap.challenge.hint
+            ? `Not yet · Hint: ${snap.challenge.hint}`
+            : snap.challengeMessage || "Not yet";
+        } else {
+          this.challengeStatusEl.textContent = "Checking…";
+        }
+      }
+    } else {
+      this.challengeBarEl.classList.add("fc-hidden");
+    }
+
+    if (this.drawerOpen) {
+      const drawerKey = `${snap.mode}:${snap.activeCheckpointIndex}:${Math.floor(snap.currentTime * 2)}:${snap.fileCount}`;
+      if (drawerKey !== this.lastDrawerKey) {
+        this.lastDrawerKey = drawerKey;
+        void this.refreshFilesDrawer();
+      }
+    }
 
     if (snap.errorMessage) {
       this.bannerEl.hidden = false;

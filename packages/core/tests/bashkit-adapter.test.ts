@@ -183,6 +183,18 @@ describe("BashkitWasmAdapter", () => {
       expect(catOut.output).toContain("hello pty");
       expect(catOut.exited).toBe(false);
 
+      // Non-intrusive readFiles() & verifyCommand()
+      await pty.send("echo solved > /workspace/answer.txt\r");
+      const files = await pty.readFiles!();
+      expect(files["/workspace/answer.txt"]).toBe("solved\n");
+
+      const pass = await pty.verifyCommand!("grep -q solved /workspace/answer.txt && echo OK");
+      expect(pass.passed).toBe(true);
+      expect(pass.output).toBe("OK");
+
+      const fail = await pty.verifyCommand!("grep -q nope /workspace/answer.txt");
+      expect(fail.passed).toBe(false);
+
       await pty.send("vi /workspace/hi.txt\r");
       expect(pty.isAlternateScreen()).toBe(true);
 

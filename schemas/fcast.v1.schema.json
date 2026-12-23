@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forkcast.dev/schemas/fcast.v1.schema.json",
+  "title": "ForkCast .fcast v1 File",
+  "description": "Portable terminal replay with command-boundary filesystem and environment diff checkpoints.",
+  "type": "object",
+  "required": ["version", "meta", "initialState", "checkpoints", "events"],
+  "additionalProperties": true,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "meta": {
+      "$ref": "#/$defs/meta"
+    },
+    "initialState": {
+      "$ref": "#/$defs/sandboxState"
+    },
+    "checkpoints": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/checkpoint"
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "$ref": "#/$defs/castEvent"
+      }
+    }
+  },
+  "$defs": {
+    "safeAbsolutePosixPath": {
+      "type": "string",
+      "pattern": "^/(?!.*\\u0000)(?!(?:.*/)?\\.\\.(?:/|$)).*$"
+    },
+    "fileEntry": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "required": ["encoding", "data"],
+          "additionalProperties": false,
+          "properties": {
+            "encoding": {
+              "const": "base64"
+            },
+            "data": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "number"
+            }
+          }
+        }
+      ]
+    },
+    "fileMap": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/safeAbsolutePosixPath"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/fileEntry"
+      }
+    },
+    "envMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "challenge": {
+      "type": "object",
+      "required": ["goal", "verify"],
+      "additionalProperties": true,
+      "properties": {
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "verify": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "hint": {
+          "type": "string"
+        }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "required": ["title", "cols", "rows", "adapter", "createdAt"],
+      "additionalProperties": true,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "minLength": 1
+        },
+        "author": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "challenge": {
+          "$ref": "#/$defs/challenge"
+        }
+      }
+    },
+    "sandboxState": {
+      "type": "object",
+      "required": ["cwd", "env", "files"],
+      "additionalProperties": true,
+      "properties": {
+        "cwd": {
+          "$ref": "#/$defs/safeAbsolutePosixPath"
+        },
+        "env": {
+          "$ref": "#/$defs/envMap"
+        },
+        "files": {
+          "$ref": "#/$defs/fileMap"
+        },
+        "dirs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/safeAbsolutePosixPath"
+          }
+        }
+      }
+    },
+    "dirsDiff": {
+      "type": "object",
+      "required": ["add", "delete"],
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/safeAbsolutePosixPath"
+          }
+        },
+        "delete": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/safeAbsolutePosixPath"
+          }
+        }
+      }
+    },
+    "fsDiff": {
+      "type": "object",
+      "required": ["set", "delete"],
+      "additionalProperties": true,
+      "properties": {
+        "set": {
+          "$ref": "#/$defs/fileMap"
+        },
+        "delete": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/safeAbsolutePosixPath"
+          }
+        },
+        "dirs": {
+          "$ref": "#/$defs/dirsDiff"
+        }
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "required": ["id", "timeSec", "command", "exitCode", "cwd", "env", "fsDiff"],
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "timeSec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "command": {
+          "type": "string"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "cwd": {
+          "$ref": "#/$defs/safeAbsolutePosixPath"
+        },
+        "env": {
+          "$ref": "#/$defs/envMap"
+        },
+        "fsDiff": {
+          "$ref": "#/$defs/fsDiff"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "castEvent": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "string",
+          "enum": ["o", "c"]
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "minItems": 3,
+      "maxItems": 3,
+      "items": false
+    }
+  }
+}

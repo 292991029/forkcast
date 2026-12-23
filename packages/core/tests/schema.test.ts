@@ -108,4 +108,23 @@ describe("validateCast", () => {
       expect(res.errors.some((e) => e.includes("cp-missing"))).toBe(true);
     }
   });
+
+  it("validates optional meta.challenge when present", () => {
+    const good = makeValidCast();
+    good.meta.challenge = {
+      goal: "Create hello.txt",
+      verify: "test -f /workspace/hello.txt",
+      hint: "Use echo hi > hello.txt",
+    };
+    expect(validateCast(good).ok).toBe(true);
+
+    const bad = makeValidCast();
+    bad.meta.challenge = { goal: "", verify: "   " };
+    const res = validateCast(bad);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes("meta.challenge.goal"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("meta.challenge.verify"))).toBe(true);
+    }
+  });
 });

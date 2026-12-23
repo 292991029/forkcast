@@ -159,6 +159,171 @@ export const PLAYER_STYLES = `
   overflow-x: auto;
   min-height: 280px;
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fc-main-area {
+  display: flex;
+  align-items: stretch;
+  background: var(--fc-bg);
+}
+
+.fc-files-drawer {
+  width: 270px;
+  flex: 0 0 270px;
+  border-left: 1px solid var(--fc-border);
+  background: #111522;
+  display: flex;
+  flex-direction: column;
+  max-height: 460px;
+}
+
+.fc-files-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--fc-border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fc-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fc-files-list {
+  padding: 6px;
+  overflow-y: auto;
+  max-height: 170px;
+  border-bottom: 1px solid var(--fc-border);
+}
+
+.fc-file-row {
+  width: 100%;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.fc-file-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.fc-file-row.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #f0f9ff;
+}
+
+.fc-file-row.deleted {
+  color: #fda4af;
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
+.fc-file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-file-badge {
+  flex-shrink: 0;
+  font-weight: 800;
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.fc-file-badge.added { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); }
+.fc-file-badge.modified { color: #fcd34d; background: rgba(245, 158, 11, 0.16); }
+.fc-file-badge.deleted { color: #fda4af; background: rgba(244, 63, 94, 0.16); }
+
+.fc-file-preview {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  background: #0b0e17;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fc-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.fc-challenge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: rgba(56, 189, 248, 0.06);
+  border-bottom: 1px solid var(--fc-border);
+  font-size: 12px;
+}
+
+.fc-challenge-bar.passed {
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.fc-challenge-bar.failed {
+  background: rgba(244, 63, 94, 0.09);
+}
+
+.fc-challenge-goal {
+  color: #e2e8f0;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.fc-challenge-status {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.fc-challenge-status.passed { color: #6ee7b7; background: rgba(16, 185, 129, 0.2); }
+.fc-challenge-status.failed { color: #fda4af; background: rgba(244, 63, 94, 0.2); }
+.fc-challenge-status.checking { color: #fcd34d; background: rgba(245, 158, 11, 0.2); }
+
+.fc-btn.tiny {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+@media (max-width: 680px) {
+  .fc-main-area {
+    flex-direction: column;
+  }
+  .fc-files-drawer {
+    width: 100%;
+    flex: none;
+    border-left: none;
+    border-top: 1px solid var(--fc-border);
+  }
 }
 
 .fc-poster-overlay {

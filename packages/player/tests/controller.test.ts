@@ -287,4 +287,64 @@ describe("PlayerController", () => {
     expect(ctrl.state.hasPoster).toBe(false);
     expect(ctrl.state.currentTime).toBe(0);
   });
+
+  it("lists workspace files with diff status across replay checkpoints", async () => {
+    const sink = makeMockSink();
+    const { adapter } = makeMockAdapter();
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+
+    ctrl.seek(2); // cp-1 added app.txt
+    const atCp1 = await ctrl.getWorkspaceFiles();
+    expect(atCp1.find((f) => f.path === "/workspace/app.txt")?.status).toBe("added");
+    expect(atCp1.find((f) => f.path === "/workspace/init.txt")?.status).toBe("unchanged");
+
+    ctrl.seek(5); // cp-2 deleted init.txt
+    const atCp2 = await ctrl.getWorkspaceFiles();
+    expect(atCp2.find((f) => f.path === "/workspace/init.txt")?.status).toBe("deleted");
+    expect(atCp2.find((f) => f.path === "/workspace/app.txt")?.status).toBe("unchanged");
+  });
+
+  it("supports optional challenge verification and startAtSec + autoTakeOver deep links", async () => {
+    const sink = makeMockSink();
+    let passedFlag = false;
+    const adapter: SandboxAdapter = {
+      id: "pty-challenge",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn(async () => ({ output: "$ ", exited: false })),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        readFiles: async () => ({ "/workspace/app.txt": passedFlag ? "ok\n" : "nope\n" }),
+        verifyCommand: async () =>
+          passedFlag
+            ? { passed: true, output: "All checks passed", exitCode: 0 }
+            : { passed: false, output: "Expected ok", exitCode: 1 },
+        dispose: vi.fn(),
+      })),
+    };
+
+    const cast = makeCast();
+    cast.meta.challenge = {
+      goal: "Write ok to app.txt",
+      verify: "grep -q ok /workspace/app.txt",
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(cast, { startAtSec: 2, autoTakeOver: true });
+    await vi.waitFor(() => expect(ctrl.state.mode).toBe("LIVE_TAKEOVER"));
+    expect(ctrl.state.currentTime).toBe(2);
+
+    await ctrl.checkChallenge();
+    expect(ctrl.state.challengeStatus).toBe("failed");
+
+    passedFlag = true;
+    await ctrl.checkChallenge();
+    expect(ctrl.state.challengeStatus).toBe("passed");
+    expect(ctrl.state.challengeMessage).toBe("All checks passed");
+
+    await ctrl.resetFrame();
+    expect(ctrl.state.challengeStatus).toBe("idle");
+  });
 });

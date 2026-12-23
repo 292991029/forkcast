@@ -1,4 +1,4 @@
-import type { SandboxState } from "./schema.js";
+import type { FileEntry, SandboxState } from "./schema.js";
 
 export const MAX_OUTPUT_BYTES = 256 * 1024;
 
@@ -18,10 +18,18 @@ export interface PtyOutput {
   exitCode?: number;
 }
 
+export interface VerifyResult {
+  passed: boolean;
+  output: string;
+  exitCode: number;
+}
+
 export interface PtySession {
   send(data: string): Promise<PtyOutput>;
   resize(cols: number, rows: number): void;
   isAlternateScreen(): boolean;
+  readFiles?(): Promise<Record<string, FileEntry>>;
+  verifyCommand?(command: string): Promise<VerifyResult>;
   dispose(): void;
 }
 

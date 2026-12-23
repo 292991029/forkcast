@@ -42,6 +42,11 @@ export const scriptDebugDemo: FlagshipDemoMeta = {
     cols: 84,
     rows: 22,
     prompt: "dev@forkcast:{cwd}$ ",
+    challenge: {
+      goal: "Fix /workspace/scan.sh so it reports exactly 'auth.log: 2 errors' and 'worker.log: 0 errors'",
+      verify: "bash /workspace/scan.sh | grep -q 'auth.log: 2 errors' && bash /workspace/scan.sh | grep -q 'worker.log: 0 errors'",
+      hint: "Point TARGET_DIR to /workspace/logs and grep for ERROR",
+    },
     initialState: {
       cwd: "/workspace",
       env: { EDITOR_HINT: "use cat/sed in WASM" },

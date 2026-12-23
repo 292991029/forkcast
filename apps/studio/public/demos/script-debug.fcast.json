@@ -6,8 +6,13 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T07:44:10.454Z",
-    "prompt": "dev@forkcast:{cwd}$ "
+    "createdAt": "2026-12-23T07:50:09.730Z",
+    "prompt": "dev@forkcast:{cwd}$ ",
+    "challenge": {
+      "goal": "Fix /workspace/scan.sh so it reports exactly 'auth.log: 2 errors' and 'worker.log: 0 errors'",
+      "verify": "bash /workspace/scan.sh | grep -q 'auth.log: 2 errors' && bash /workspace/scan.sh | grep -q 'worker.log: 0 errors'",
+      "hint": "Point TARGET_DIR to /workspace/logs and grep for ERROR"
+    }
   },
   "initialState": {
     "cwd": "/workspace",

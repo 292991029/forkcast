@@ -43,6 +43,11 @@ export const jqTriageDemo: FlagshipDemoMeta = {
     cols: 84,
     rows: 22,
     prompt: "ops@forkcast:{cwd}$ ",
+    challenge: {
+      goal: "Save the 429 rate_limited request path to /workspace/rate-limited.txt",
+      verify: "grep -q '/api/v1/query' /workspace/rate-limited.txt",
+      hint: "jq -r 'select(.status==429) | .path' api.jsonl > rate-limited.txt",
+    },
     initialState: {
       cwd: "/workspace",
       env: { SERVICE_ENV: "prod" },

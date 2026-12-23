@@ -4,6 +4,7 @@ import type {
   PtySession,
   SandboxAdapter,
   SandboxSession,
+  VerifyResult,
 } from "./adapter.js";
 import {
   MAX_OUTPUT_BYTES,
@@ -563,6 +564,50 @@ export class BashkitWasmAdapter implements SandboxAdapter {
       isAlternateScreen: (): boolean => {
         if (disposed) return false;
         return term.isAlternateScreen();
+      },
+      readFiles: async (): Promise<Record<string, FileEntry>> => {
+        if (disposed) return {};
+        const handle = term.fs();
+        try {
+          return walkWorkspaceVfs(handle, this.workspaceRoot).files;
+        } finally {
+          handle.free?.();
+        }
+      },
+      verifyCommand: async (command: string): Promise<VerifyResult> => {
+        if (disposed) {
+          return { passed: false, output: "Session disposed.", exitCode: 1 };
+        }
+        const handle = term.fs();
+        let snapshot: { files: Record<string, FileEntry>; dirs: string[] };
+        try {
+          snapshot = walkWorkspaceVfs(handle, this.workspaceRoot);
+        } finally {
+          handle.free?.();
+        }
+        const checker = this.buildInstance(mod, {
+          cwd: startCwd,
+          env: { ...initialState.env },
+          files: snapshot.files,
+          dirs: snapshot.dirs,
+        });
+        try {
+          const res = await checker.execute(command);
+          const output = (res.stdout || res.stderr || "").trim();
+          return {
+            passed: (res.exitCode ?? 1) === 0,
+            output,
+            exitCode: res.exitCode ?? 1,
+          };
+        } catch (err) {
+          return {
+            passed: false,
+            output: err instanceof Error ? err.message : String(err),
+            exitCode: 1,
+          };
+        } finally {
+          checker.free?.();
+        }
       },
       dispose: (): void => {
         if (disposed) return;

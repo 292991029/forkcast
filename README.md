@@ -6,7 +6,8 @@
 
 - **Instant passive playback + Poster frame:** Renders a crisp preview frame immediately via `poster="auto"` without fetching WASM upfront.
 - **One-click Take Over (Full WASM PTY):** Clicking **⚡ Take Over** (or pressing `T`) lazy-loads `@everruns/bashkit-wasm`, folds `initialState` + checkpoint `fsDiff`s (including empty dirs), and opens a **native in-browser Bash PTY** via `Terminal` — complete with full-screen `vi`, `less`, `more`, tab completion, and `jq`, `awk`, `sed`, `grep`, `find`, `sort`, `uniq`. Includes hover prefetch, `maxMemory` cap (64 MB), and race-safe cancellation.
-- **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON (`poster="auto"|"none"|<sec>`, keyboard shortcuts `Space` / `←` / `→` / `T`).
+- **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON (`poster="auto"|"none"|<sec>`, `start-at="<sec>"`, `auto-takeover="true"`, keyboard shortcuts `Space` / `←` / `→` / `T`, collapsible **📁 Files** drawer synced to timeline diff badges `+`/`~`/`-`, and one-click **🔗** frame deep-link copy).
+- **Optional Challenge Mode (`meta.challenge`):** Add `{ goal, verify, hint? }` to any `.fcast` file to display a compact **`✓ Check Solution`** strip that verifies the reader's live `/workspace` in an isolated check instance without disturbing their PTY or `vi` screen.
 - **CI Docs-as-Tests CLI & `asciinema` Import:**
   - `npx forkcast build spec.json -o demo.fcast.json --check` validates command exit codes in CI and regenerates up-to-date casts.
   - `npx forkcast validate demo.fcast.json` verifies `.fcast` v1 schema integrity.
