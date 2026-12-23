@@ -1,0 +1,47 @@
+name: "ForkCast Docs-as-Tests Check"
+description: "Validate .fcast.json recordings and verify ScriptSpec exit codes in CI using @forkcast/core CLI"
+inputs:
+  mode:
+    description: "CLI mode: 'validate' or 'build'"
+    required: false
+    default: "validate"
+  input:
+    description: "Path to .fcast.json (for validate) or spec .json (for build)"
+    required: true
+  output:
+    description: "Output path for generated .fcast.json (build mode only)"
+    required: false
+    default: ""
+  check:
+    description: "Fail if any step exitCode does not match expectExitCode (build mode only)"
+    required: false
+    default: "true"
+  working-directory:
+    description: "Directory where ForkCast repository is checked out"
+    required: false
+    default: "."
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run ForkCast CLI
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        CLI="packages/core/bin/forkcast.mjs"
+        if [ "${{ inputs.mode }}" = "validate" ]; then
+          node "$CLI" validate "${{ inputs.input }}"
+        elif [ "${{ inputs.mode }}" = "build" ]; then
+          ARGS=(build "${{ inputs.input }}")
+          if [ -n "${{ inputs.output }}" ]; then
+            ARGS+=(-o "${{ inputs.output }}")
+          fi
+          if [ "${{ inputs.check }}" = "true" ]; then
+            ARGS+=(--check)
+          fi
+          node "$CLI" "${ARGS[@]}"
+        else
+          echo "Unknown mode: ${{ inputs.mode }}" >&2
+          exit 1
+        fi

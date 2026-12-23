@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="362" viewBox="0 0 820 362" role="img" aria-label="API Log Triage (jq + grep + awk)">
+  <defs>
+    <linearGradient id="fc-cta-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="819" height="361" rx="12" fill="#0f111a" stroke="#2a324a"/>
+  <path d="M12.5 0.5h795a12 12 0 0 1 12 12v29.5H0.5V12.5a12 12 0 0 1 12-12z" fill="#161926"/>
+  <line x1="0.5" y1="42" x2="819.5" y2="42" stroke="#2a324a"/>
+  <circle cx="20" cy="21" r="5" fill="#ef4444"/>
+  <circle cx="36" cy="21" r="5" fill="#eab308"/>
+  <circle cx="52" cy="21" r="5" fill="#22c55e"/>
+  <text x="72" y="25" fill="#c0caf5" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">API Log Triage (jq + grep + awk)</text>
+  <rect x="702" y="11" width="102" height="20" rx="10" fill="#0f111a" stroke="#2a324a"/>
+  <text x="753" y="25" text-anchor="middle" fill="#38bdf8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="10.5" font-weight="600">4 checkpoints</text>
+  <text x="20" y="73" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#7dcfff">ops@forkcast:/workspace$ </tspan><tspan fill="#c0caf5">ls -la &amp;&amp; wc -l api.jsonl</tspan></text>
+  <text x="20" y="93" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">-rw-r--r--     1523 2026-12-23 08:02 api.jsonl</tspan></text>
+  <text x="20" y="113" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">12 api.jsonl</tspan></text>
+  <text x="20" y="133" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#7dcfff">ops@forkcast:/workspace$ </tspan><tspan fill="#c0caf5">jq -r &apos;select(.status &gt;= 500) | &quot;\(.status) \(.service) \(.path) (\(.ms)ms)&quot;&apos; a…</tspan></text>
+  <text x="20" y="153" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">500 checkout /api/v1/orders (1840ms)</tspan></text>
+  <text x="20" y="173" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">500 checkout /api/v1/orders (1920ms)</tspan></text>
+  <text x="20" y="193" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">502 billing /api/v1/charge (930ms)</tspan></text>
+  <text x="20" y="213" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">500 checkout /api/v1/orders (2105ms)</tspan></text>
+  <text x="20" y="233" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">502 billing /api/v1/charge (880ms)</tspan></text>
+  <text x="20" y="253" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">500 checkout /api/v1/refund (1760ms)</tspan></text>
+  <text x="20" y="273" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#c0caf5">500 checkout /api/v1/orders (2340ms)</tspan></text>
+  <text x="20" y="293" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#7dcfff">ops@forkcast:/workspace$ </tspan></text>
+  <line x1="0.5" y1="318" x2="819.5" y2="318" stroke="#2a324a"/>
+  <text x="20" y="345" fill="#7a86a8" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5">Interactive WASM Terminal Replay · 🎯 Challenge</text>
+  <rect x="614" y="325" width="186" height="28" rx="14" fill="url(#fc-cta-grad)"/>
+  <text x="707" y="343" text-anchor="middle" fill="#081018" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="11.5" font-weight="700">▶ Play &amp; ⚡ Take Over</text>
+</svg>

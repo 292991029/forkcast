@@ -16,12 +16,48 @@ export interface PtyOutput {
   output: string;
   exited: boolean;
   exitCode?: number;
+  cwd?: string;
 }
 
 export interface VerifyResult {
   passed: boolean;
   output: string;
   exitCode: number;
+}
+
+export interface PluginBuiltinFs {
+  readFile(path: string): string;
+  readFileBytes(path: string): Uint8Array;
+  writeFile(path: string, content: string): void;
+  writeFileBytes(path: string, content: Uint8Array): void;
+  exists(path: string): boolean;
+  mkdir(path: string): void;
+  remove(path: string): void;
+  ls(path: string): string[];
+}
+
+export interface PluginBuiltinContext {
+  readonly name: string;
+  readonly argv: string[];
+  readonly stdin: string | null;
+  readonly env: Record<string, string>;
+  readonly cwd: string;
+  readonly fs: PluginBuiltinFs;
+}
+
+export interface PluginBuiltinResult {
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly exitCode?: number;
+}
+
+export type PluginBuiltin = (
+  ctx: PluginBuiltinContext,
+) => string | PluginBuiltinResult | Promise<string | PluginBuiltinResult>;
+
+export interface ForkCastPlugin {
+  readonly name: string;
+  readonly builtins?: Record<string, PluginBuiltin>;
 }
 
 export interface PtySession {
@@ -47,7 +83,7 @@ export interface SandboxAdapter {
   createSession(initialState: SandboxState): Promise<SandboxSession>;
   createPtySession?(
     initialState: SandboxState,
-    size: { cols: number; rows: number }
+    size: { cols: number; rows: number },
   ): Promise<PtySession>;
 }
 
@@ -156,7 +192,7 @@ const textDecoder = new TextDecoder("utf-8", { fatal: false });
 
 export function truncateOutput(
   text: string,
-  maxBytes: number = MAX_OUTPUT_BYTES
+  maxBytes: number = MAX_OUTPUT_BYTES,
 ): { text: string; truncated: boolean } {
   const encoded = textEncoder.encode(text);
   if (encoded.byteLength <= maxBytes) {

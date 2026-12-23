@@ -1,0 +1,30 @@
+name: ForkCast Docs-as-Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify-casts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace=@forkcast/core
+      - uses: ./extensions/github-action
+        with:
+          mode: validate
+          input: apps/studio/public/demos/jq-triage.fcast.json
+      - uses: ./extensions/github-action
+        with:
+          mode: validate
+          input: apps/studio/public/demos/csv-cleanup.fcast.json
+      - uses: ./extensions/github-action
+        with:
+          mode: validate
+          input: apps/studio/public/demos/script-debug.fcast.json

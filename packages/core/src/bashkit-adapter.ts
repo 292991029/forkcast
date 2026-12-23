@@ -1,5 +1,7 @@
 import type {
   ExecResult,
+  ForkCastPlugin,
+  PluginBuiltin,
   PtyOutput,
   PtySession,
   SandboxAdapter,
@@ -7,9 +9,9 @@ import type {
   VerifyResult,
 } from "./adapter.js";
 import {
-  MAX_OUTPUT_BYTES,
   detectUnsupportedTuiCommand,
   formatTuiUnsupportedMessage,
+  MAX_OUTPUT_BYTES,
   truncateOutput,
 } from "./adapter.js";
 import type { FileEntry, SandboxState } from "./schema.js";
@@ -22,6 +24,8 @@ export interface BashkitAdapterOptions {
   maxCommands?: number;
   maxMemory?: number;
   maxOutputBytes?: number;
+  /** Optional mountable plugins providing custom shell builtins. */
+  plugins?: ForkCastPlugin[];
   /** Optional custom WASM binary/URL passed directly to `initBashkit(wasmInput)`. */
   wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
   /** Optional override loader for testing or custom bundling. */
@@ -80,15 +84,16 @@ interface BashkitCommonOptions {
   timeoutMs?: number;
   maxMemory?: number;
   files?: Record<string, string>;
+  customBuiltins?: Record<string, PluginBuiltin>;
 }
 
 export interface BashkitModuleLike {
   initBashkit(
-    input?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module
+    input?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module,
   ): Promise<void>;
   Bash: new (options?: BashkitCommonOptions) => BashkitInstance;
   Terminal?: new (
-    options?: BashkitCommonOptions & { rows?: number; cols?: number }
+    options?: BashkitCommonOptions & { rows?: number; cols?: number },
   ) => BashkitTerminalInstance;
 }
 
@@ -125,9 +130,12 @@ function base64ToBytes(base64: string): Uint8Array {
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return globalThis.btoa(bin);
+  const CHUNK = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK)));
+  }
+  return globalThis.btoa(parts.join(""));
 }
 
 function isProbablyText(bytes: Uint8Array): boolean {
@@ -174,7 +182,7 @@ function hydrateVfs(
   fs: BashkitFsHandle,
   workspaceRoot: string,
   startCwd: string,
-  initialState: SandboxState
+  initialState: SandboxState,
 ): void {
   fs.mkdir(workspaceRoot);
   if (startCwd !== "/") {
@@ -217,7 +225,7 @@ function isDirInVfs(fs: BashkitFsHandle, fullPath: string): boolean {
 
 function walkWorkspaceVfs(
   fs: BashkitFsHandle,
-  root: string
+  root: string,
 ): { files: Record<string, FileEntry>; dirs: string[] } {
   const files: Record<string, FileEntry> = {};
   const dirs: string[] = [];
@@ -257,7 +265,7 @@ function walkWorkspaceVfs(
 let cachedDefaultModulePromise: Promise<BashkitModuleLike> | null = null;
 
 async function loadBashkitModule(
-  wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module
+  wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module,
 ): Promise<BashkitModuleLike> {
   if (!cachedDefaultModulePromise) {
     cachedDefaultModulePromise = (async () => {
@@ -272,6 +280,19 @@ async function loadBashkitModule(
   return cachedDefaultModulePromise;
 }
 
+const OSC7_RE = /\x1b\]7;file:\/\/localhost([^\x07\x1b]+)\x07/g;
+
+function extractAndStripOsc7(raw: string): { text: string; cwd?: string } {
+  let cwd: string | undefined;
+  const text = raw.replace(OSC7_RE, (_match, rawPath: string) => {
+    if (typeof rawPath === "string" && rawPath.startsWith("/")) {
+      cwd = normalizePath(rawPath);
+    }
+    return "";
+  });
+  return cwd !== undefined ? { text, cwd } : { text };
+}
+
 export class BashkitWasmAdapter implements SandboxAdapter {
   readonly id = "bashkit-wasm";
   private readonly workspaceRoot: string;
@@ -280,6 +301,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
   private readonly maxCommands: number;
   private readonly maxMemory: number;
   private readonly maxOutputBytes: number;
+  private readonly customBuiltins?: Record<string, PluginBuiltin>;
   private readonly wasmInput?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
   private readonly customLoader?: () => Promise<BashkitModuleLike>;
   private modulePromise: Promise<BashkitModuleLike> | null = null;
@@ -292,6 +314,17 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     this.maxCommands = options.maxCommands ?? DEFAULT_MAX_COMMANDS;
     this.maxMemory = options.maxMemory ?? DEFAULT_MAX_MEMORY;
     this.maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
+    if (options.plugins && options.plugins.length > 0) {
+      const merged: Record<string, PluginBuiltin> = {};
+      for (const plugin of options.plugins) {
+        if (plugin.builtins) {
+          Object.assign(merged, plugin.builtins);
+        }
+      }
+      if (Object.keys(merged).length > 0) {
+        this.customBuiltins = merged;
+      }
+    }
     this.wasmInput = options.wasmInput;
     this.customLoader = options.loadModule;
   }
@@ -310,9 +343,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     if (this.module) return;
     if (!this.modulePromise) {
       onProgress?.("Loading Bashkit WASM runtime…");
-      const loader = this.customLoader
-        ? this.customLoader()
-        : loadBashkitModule(this.wasmInput);
+      const loader = this.customLoader ? this.customLoader() : loadBashkitModule(this.wasmInput);
       this.modulePromise = loader
         .then((mod) => {
           this.module = mod;
@@ -359,7 +390,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     const readCwdAndEnv = async (): Promise<{ cwd: string; env: Record<string, string> }> => {
       try {
         const probe = await bash.execute(
-          `printf '%s\\0' "$PWD"; env -0 2>/dev/null || printenv | tr '\\n' '\\0'`
+          `printf '%s\\0' "$PWD"; env -0 2>/dev/null || printenv | tr '\\n' '\\0'`,
         );
         if (probe.exitCode === 0 && probe.stdout.length > 0) {
           const firstNull = probe.stdout.indexOf("\0");
@@ -419,9 +450,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           const timedOut = /limit|timeout|deadline|exceeded/i.test(msg);
-          const stderrOut = timedOut
-            ? `Execution aborted: ${msg}\n`
-            : `${msg}\n`;
+          const stderrOut = timedOut ? `Execution aborted: ${msg}\n` : `${msg}\n`;
           return {
             stdout: "",
             stderr: stderrOut,
@@ -503,7 +532,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
 
   async createPtySession(
     initialState: SandboxState,
-    size: { cols: number; rows: number }
+    size: { cols: number; rows: number },
   ): Promise<PtySession> {
     if (!this.module) {
       await this.init();
@@ -514,15 +543,20 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     }
 
     const startCwd = normalizePath(initialState.cwd || this.workspaceRoot);
+    const ptyEnv: Record<string, string> = { ...initialState.env };
+    if (ptyEnv.PS1 === undefined) {
+      ptyEnv.PS1 = "\x1b]7;file://localhost\\w\x07$ ";
+    }
     const term = new mod.Terminal({
       cwd: startCwd,
-      env: { ...initialState.env },
+      env: ptyEnv,
       rows: Math.max(2, size.rows),
       cols: Math.max(2, size.cols),
       maxCommands: this.maxCommands,
       maxLoopIterations: this.maxLoopIterations,
       timeoutMs: this.commandTimeoutMs,
       maxMemory: this.maxMemory,
+      ...(this.customBuiltins ? { customBuiltins: this.customBuiltins } : {}),
     });
 
     const fs = term.fs();
@@ -538,7 +572,9 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     // Boot shell to idle prompt and discard startup prompt from first takeOutput if caller prints divider
     await term.runUntilIdle();
     const initialBytes = term.takeOutput();
-    const initialOutput = decoder.decode(initialBytes, { stream: true });
+    const initialParsed = extractAndStripOsc7(decoder.decode(initialBytes, { stream: true }));
+    const initialOutput = initialParsed.text;
+    let lastCwd = initialParsed.cwd ?? startCwd;
 
     let firstSend = true;
     return {
@@ -548,13 +584,17 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         }
         term.send(data);
         const status = await term.runUntilIdle();
-        const raw = decoder.decode(term.takeOutput(), { stream: true });
+        const rawParsed = extractAndStripOsc7(decoder.decode(term.takeOutput(), { stream: true }));
+        if (rawParsed.cwd !== undefined) {
+          lastCwd = rawParsed.cwd;
+        }
         const prefix = firstSend && !data ? initialOutput : "";
         firstSend = false;
         return {
-          output: prefix + raw,
+          output: prefix + rawParsed.text,
           exited: status.status === "exited",
           exitCode: status.status === "exited" ? status.exitCode : undefined,
+          cwd: lastCwd,
         };
       },
       resize: (cols: number, rows: number): void => {
@@ -617,10 +657,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     };
   }
 
-  private buildInstance(
-    mod: BashkitModuleLike,
-    initialState: SandboxState
-  ): BashkitInstance {
+  private buildInstance(mod: BashkitModuleLike, initialState: SandboxState): BashkitInstance {
     const startCwd = normalizePath(initialState.cwd || this.workspaceRoot);
     const bash = new mod.Bash({
       cwd: startCwd,
@@ -629,6 +666,7 @@ export class BashkitWasmAdapter implements SandboxAdapter {
       maxLoopIterations: this.maxLoopIterations,
       timeoutMs: this.commandTimeoutMs,
       maxMemory: this.maxMemory,
+      ...(this.customBuiltins ? { customBuiltins: this.customBuiltins } : {}),
     });
 
     const fs = bash.fs();

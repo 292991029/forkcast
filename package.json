@@ -6,12 +6,22 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "extensions/*"
   ],
   "scripts": {
     "build": "npm run build --workspace=@forkcast/core && npm run build --workspace=@forkcast/player && npm run build --workspace=@forkcast/studio",
+    "build:extensions": "npm run build --workspace=@forkcast/ext-readme-card && npm run build --workspace=@forkcast/ext-mock-http && npm run build --workspace=@forkcast/ext-vitepress",
     "test": "npm test --workspace=@forkcast/core && npm test --workspace=@forkcast/player",
+    "test:extensions": "npm test --workspace=@forkcast/ext-readme-card && npm test --workspace=@forkcast/ext-mock-http && npm test --workspace=@forkcast/ext-vitepress",
+    "test:e2e": "playwright test",
     "typecheck": "npm run typecheck --workspace=@forkcast/core && npm run typecheck --workspace=@forkcast/player && npm run typecheck --workspace=@forkcast/studio",
+    "lint": "biome check packages apps tests",
+    "format": "biome format --write packages apps tests",
     "dev": "npm run dev --workspace=@forkcast/studio"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@playwright/test": "^1.66.1"
   }
 }

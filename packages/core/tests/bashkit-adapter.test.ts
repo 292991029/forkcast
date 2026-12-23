@@ -6,7 +6,7 @@ import { BashkitWasmAdapter } from "../src/bashkit-adapter.js";
 
 const wasmPath = resolve(
   process.cwd(),
-  "../../node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm"
+  "../../node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm",
 );
 
 function createNodeAdapter(extra?: { maxCommands?: number; maxLoopIterations?: number }) {
@@ -47,26 +47,24 @@ describe("BashkitWasmAdapter", () => {
       expect(envRes.stdout.trim()).toBe("/workspace|staging");
 
       const jqRes = await session.execute(
-        `jq -r '.[] | select(.status == 500) | .service' "/workspace/my dir/data.json" | sort | uniq -c`
+        `jq -r '.[] | select(.status == 500) | .service' "/workspace/my dir/data.json" | sort | uniq -c`,
       );
       expect(jqRes.exitCode).toBe(0);
       expect(jqRes.stdout).toContain("1 api");
       expect(jqRes.stdout).toContain("1 auth");
 
-      const awkRes = await session.execute(
-        `printf "a 10\\nb 25\\n" | awk '{s+=$2} END {print s}'`
-      );
+      const awkRes = await session.execute(`printf "a 10\\nb 25\\n" | awk '{s+=$2} END {print s}'`);
       expect(awkRes.exitCode).toBe(0);
       expect(awkRes.stdout.trim()).toBe("35");
 
       const sedRes = await session.execute(
-        `sed 's/err/ERR/g' /workspace/rows.txt | grep ERR | sort | uniq -c`
+        `sed 's/err/ERR/g' /workspace/rows.txt | grep ERR | sort | uniq -c`,
       );
       expect(sedRes.exitCode).toBe(0);
       expect(sedRes.stdout).toContain("2 ERR");
 
       const modRes = await session.execute(
-        `echo "updated" > "/workspace/my dir/new note.txt" && rm /workspace/rows.txt && export AFTER=yes`
+        `echo "updated" > "/workspace/my dir/new note.txt" && rm /workspace/rows.txt && export AFTER=yes`,
       );
       expect(modRes.exitCode).toBe(0);
 
@@ -74,9 +72,7 @@ describe("BashkitWasmAdapter", () => {
       expect(state.env.AFTER).toBe("yes");
       expect(state.files["/workspace/rows.txt"]).toBeUndefined();
       expect(state.files["/workspace/my dir/new note.txt"]).toBe("updated\n");
-      expect(
-        Object.keys(state.files).every((p) => p.startsWith("/workspace/"))
-      ).toBe(true);
+      expect(Object.keys(state.files).every((p) => p.startsWith("/workspace/"))).toBe(true);
 
       const entries = await session.listDir("/workspace");
       expect(entries).toEqual(["my dir/"]);
@@ -114,9 +110,7 @@ describe("BashkitWasmAdapter", () => {
       const res = await session.execute(`seq 1 80000`);
       expect(res.truncated).toBe(true);
       expect(res.stdout).toContain("[output truncated at 256 KB]");
-      expect(new TextEncoder().encode(res.stdout).byteLength).toBeLessThan(
-        MAX_OUTPUT_BYTES + 200
-      );
+      expect(new TextEncoder().encode(res.stdout).byteLength).toBeLessThan(MAX_OUTPUT_BYTES + 200);
     } finally {
       session.dispose();
     }
@@ -176,12 +170,19 @@ describe("BashkitWasmAdapter", () => {
         env: { FOO: "bar" },
         files: { "/workspace/hi.txt": "hello pty\n" },
       },
-      { cols: 80, rows: 22 }
+      { cols: 80, rows: 22 },
     );
     try {
       const catOut = await pty.send("cat /workspace/hi.txt\r");
       expect(catOut.output).toContain("hello pty");
       expect(catOut.exited).toBe(false);
+      expect(catOut.cwd).toBe("/workspace");
+      expect(catOut.output).not.toContain("\x1b]7;");
+
+      const cdOut = await pty.send("mkdir -p /workspace/sub && cd /workspace/sub\r");
+      expect(cdOut.cwd).toBe("/workspace/sub");
+      expect(cdOut.output).not.toContain("\x1b]7;");
+      await pty.send("cd /workspace\r");
 
       // Non-intrusive readFiles() & verifyCommand()
       await pty.send("echo solved > /workspace/answer.txt\r");
@@ -241,5 +242,40 @@ describe("BashkitWasmAdapter", () => {
     await expect(adapter.prefetch()).resolves.toBeUndefined();
     await expect(adapter.init()).resolves.toBeUndefined();
     expect(attempts).toBe(2);
+  });
+
+  it("mounts ForkCastPlugin custom builtins into both Bash and Terminal PTY", async () => {
+    const adapter = new BashkitWasmAdapter({
+      wasmInput: readFileSync(wasmPath),
+      plugins: [
+        {
+          name: "greet-plugin",
+          builtins: {
+            greet: (ctx) => ({
+              stdout: `HELLO ${ctx.argv.join(" ")}\n`,
+              exitCode: 0,
+            }),
+          },
+        },
+      ],
+    });
+    await adapter.init();
+
+    const session = await adapter.createSession({ cwd: "/workspace", env: {}, files: {} });
+    try {
+      const res = await session.execute("greet fork cast");
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toBe("HELLO fork cast\n");
+    } finally {
+      session.dispose();
+    }
+
+    const pty = await adapter.createPtySession({ cwd: "/workspace", env: {}, files: {} }, { cols: 80, rows: 20 });
+    try {
+      const out = await pty.send("greet pty\r");
+      expect(out.output).toContain("HELLO pty");
+    } finally {
+      pty.dispose();
+    }
   });
 });

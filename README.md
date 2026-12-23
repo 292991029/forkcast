@@ -59,6 +59,15 @@ To regenerate the 3 pre-built Showcase `.fcast.json` files from real `@everruns/
 npm run build:demos --workspace=@forkcast/studio
 ```
 
+## Mountable Extensions (`extensions/`)
+
+Optional add-ons live in isolated subdirectories under [`extensions/`](./extensions/README.md) so the core player stays tiny:
+
+- [`extensions/readme-card`](./extensions/readme-card/README.md) — Generate ANSI-colored SVG preview cards for GitHub READMEs (`forkcast-card`).
+- [`extensions/plugin-mock-http`](./extensions/plugin-mock-http/README.md) — Mountable offline `curl` plugin for interactive API tutorials.
+- [`extensions/vitepress-plugin`](./extensions/vitepress-plugin/README.md) — Zero-dependency `markdown-it` / VitePress fence plugin for ```` ```forkcast ```` blocks.
+- [`extensions/github-action`](./extensions/github-action/README.md) — Composite GitHub Action for CI Docs-as-Tests.
+
 ## License
 
 MIT

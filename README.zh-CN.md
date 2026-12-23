@@ -141,6 +141,15 @@ npm run build:demos --workspace=@forkcast/studio   # 用真实 WASM 重新生成
 
 ---
 
+## 可挂载扩展（`extensions/`）
+
+所有延伸能力均独立挂载在 [`extensions/`](./extensions/README.md) 子目录下，不影响核心播放器体积与实现：
+
+- [`extensions/readme-card`](./extensions/readme-card/README.md) — 生成带 `▶ Play & ⚡ Take Over` 按钮的 GitHub README SVG 预览卡（`forkcast-card`）。
+- [`extensions/plugin-mock-http`](./extensions/plugin-mock-http/README.md) — 可挂载的离线 `curl` 模拟插件，支持构建可交互 API / SDK 教程。
+- [`extensions/vitepress-plugin`](./extensions/vitepress-plugin/README.md) — 零依赖 VitePress / `markdown-it` 插件，直接把 ```` ```forkcast ```` 代码块渲染为 `<fork-cast>`。
+- [`extensions/github-action`](./extensions/github-action/README.md) — CI「文档即测试」Composite GitHub Action。
+
 ## 6. 开源协议
 
 MIT
