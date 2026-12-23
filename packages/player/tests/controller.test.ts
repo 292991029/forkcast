@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ForkCastFile, SandboxAdapter, SandboxState } from "@forkcast/core";
+import { PlayerController, type TerminalSink } from "../src/controller.js";
+
+function makeCast(): ForkCastFile {
+  return {
+    version: 1,
+    meta: {
+      title: "Mock cast",
+      cols: 80,
+      rows: 24,
+      adapter: "mock",
+      createdAt: "2026-12-23T07:00:00.000Z",
+      prompt: "dev@fc:{cwd}$ ",
+    },
+    initialState: {
+      cwd: "/workspace",
+      env: { STAGE: "0" },
+      files: { "/workspace/init.txt": "initial\n" },
+    },
+    checkpoints: [
+      {
+        id: "cp-1",
+        timeSec: 2,
+        command: "echo v1 > app.txt",
+        exitCode: 0,
+        cwd: "/workspace",
+        env: { STAGE: "1" },
+        fsDiff: { set: { "/workspace/app.txt": "v1\n" }, delete: [] },
+      },
+      {
+        id: "cp-2",
+        timeSec: 5,
+        command: "rm init.txt",
+        exitCode: 0,
+        cwd: "/workspace/sub",
+        env: { STAGE: "2" },
+        fsDiff: { set: {}, delete: ["/workspace/init.txt"] },
+      },
+    ],
+    events: [
+      [0, "o", "$ "],
+      [1, "o", "echo v1 > app.txt\r\n"],
+      [2, "c", "cp-1"],
+      [3, "o", "rm init.txt\r\n"],
+      [5, "c", "cp-2"],
+    ],
+  };
+}
+
+function makeMockSink(): TerminalSink & { output: string; resetCount: number; clearCount: number } {
+  const sink = {
+    output: "",
+    resetCount: 0,
+    clearCount: 0,
+    write(d: string) {
+      sink.output += d;
+    },
+    reset() {
+      sink.output = "";
+      sink.resetCount += 1;
+    },
+    clear() {
+      sink.output = "";
+      sink.clearCount += 1;
+    },
+    focus() {},
+  };
+  return sink;
+}
+
+function makeMockAdapter() {
+  const createdStates: SandboxState[] = [];
+  let shouldFailInit = false;
+  let lastFiles: Record<string, unknown> = {};
+
+  const adapter: SandboxAdapter = {
+    id: "mock",
+    init: vi.fn(async () => {
+      if (shouldFailInit) throw new Error("network offline");
+    }),
+    createSession: vi.fn(async (initialState) => {
+      createdStates.push(structuredClone(initialState));
+      lastFiles = structuredClone(initialState.files);
+      return {
+        execute: vi.fn(async (cmd: string) => {
+          if (cmd.startsWith("rm -rf /workspace/*")) {
+            lastFiles = {};
+            return { stdout: "", stderr: "", exitCode: 0, cwd: initialState.cwd, env: initialState.env };
+          }
+          if (cmd === "ls") {
+            return {
+              stdout: `${Object.keys(lastFiles).sort().join("\n")}\n`,
+              stderr: "",
+              exitCode: 0,
+              cwd: initialState.cwd,
+              env: initialState.env,
+            };
+          }
+          return { stdout: `ran:${cmd}\n`, stderr: "", exitCode: 0, cwd: initialState.cwd, env: initialState.env };
+        }),
+        getState: vi.fn(async () => ({ ...initialState, files: structuredClone(lastFiles) as SandboxState["files"] })),
+        listDir: vi.fn(async () => ["app.txt", "init.txt"]),
+        dispose: vi.fn(),
+      };
+    }),
+  };
+
+  return {
+    adapter,
+    createdStates,
+    setFailInit(v: boolean) {
+      shouldFailInit = v;
+    },
+  };
+}
+
+describe("PlayerController", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("never calls adapter.init() during load() and play()", () => {
+    const sink = makeMockSink();
+    const { adapter } = makeMockAdapter();
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    ctrl.play();
+    vi.advanceTimersByTime(2500);
+    expect(adapter.init).not.toHaveBeenCalled();
+    expect(ctrl.state.mode).toBe("PLAYING");
+  });
+
+  it("restores checkpoint 0 (not 1) on mid-command takeover, keeps screen intact, and pre-seeds history", async () => {
+    const sink = makeMockSink();
+    const { adapter, createdStates } = makeMockAdapter();
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    ctrl.seek(3.5);
+    const resetsBefore = sink.resetCount;
+
+    await ctrl.takeOver();
+    expect(adapter.init).toHaveBeenCalledTimes(1);
+    expect(ctrl.state.mode).toBe("LIVE_TAKEOVER");
+    expect(sink.resetCount).toBe(resetsBefore);
+    expect(sink.output).toContain("Live WASM Sandbox");
+    expect(createdStates[0].files).toEqual({
+      "/workspace/init.txt": "initial\n",
+      "/workspace/app.txt": "v1\n",
+    });
+
+    // Built-in history should include cp-1 command
+    await ctrl.handleTerminalInput("history\r");
+    expect(sink.output).toContain("echo v1 > app.txt");
+
+    // Destructive command + resetFrame restores checkpoint files
+    await ctrl.handleTerminalInput("rm -rf /workspace/*\r");
+    await ctrl.resetFrame();
+    expect(createdStates[1].files).toEqual({
+      "/workspace/init.txt": "initial\n",
+      "/workspace/app.txt": "v1\n",
+    });
+
+    // Built-in help/clear and exit returning to cast strictly at 3.5s
+    await ctrl.handleTerminalInput("help\r");
+    expect(sink.output).toContain("ForkCast Live WASM Sandbox");
+    await ctrl.handleTerminalInput("clear\r");
+    expect(sink.clearCount).toBe(1);
+
+    await ctrl.handleTerminalInput("exit\r");
+    expect(ctrl.state.mode).toBe("PAUSED");
+    expect(sink.output).toBe("$ echo v1 > app.txt\r\nrm init.txt\r\n");
+  });
+
+  it("falls back to PAUSED with errorMessage on adapter.init failure and allows retry", async () => {
+    const sink = makeMockSink();
+    const { adapter, setFailInit } = makeMockAdapter();
+    setFailInit(true);
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    ctrl.seek(2);
+
+    await ctrl.takeOver();
+    expect(ctrl.state.mode).toBe("PAUSED");
+    expect(ctrl.state.errorMessage).toContain("network offline");
+
+    // Passive playback still works
+    ctrl.play();
+    expect(ctrl.state.mode).toBe("PLAYING");
+    ctrl.pause();
+
+    // Retry takeover after recovery
+    setFailInit(false);
+    await ctrl.takeOver();
+    expect(ctrl.state.mode).toBe("LIVE_TAKEOVER");
+    expect(ctrl.state.errorMessage).toBeNull();
+  });
+});

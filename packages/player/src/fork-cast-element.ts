@@ -1,0 +1,460 @@
+import {
+  BashkitWasmAdapter,
+  validateCast,
+  type ForkCastFile,
+  type SandboxAdapter,
+} from "@forkcast/core";
+import { Terminal, type ITheme } from "@xterm/xterm";
+import xtermCss from "@xterm/xterm/css/xterm.css?inline";
+import { PlayerController, type PlayerSnapshot } from "./controller.js";
+import { PLAYER_STYLES } from "./styles.js";
+
+const THEMES: Record<string, ITheme> = {
+  "tokyo-night": {
+    background: "#0f111a",
+    foreground: "#c0caf5",
+    cursor: "#7aa2f7",
+    selectionBackground: "rgba(122, 162, 247, 0.25)",
+    black: "#15161e",
+    red: "#f7768e",
+    green: "#9ece6a",
+    yellow: "#e0af68",
+    blue: "#7aa2f7",
+    magenta: "#bb9af7",
+    cyan: "#7dcfff",
+    white: "#a9b1d6",
+  },
+  catppuccin: {
+    background: "#1e1e2e",
+    foreground: "#cdd6f4",
+    cursor: "#f5e0dc",
+    selectionBackground: "rgba(137, 180, 250, 0.25)",
+    black: "#45475a",
+    red: "#f38ba8",
+    green: "#a6e3a1",
+    yellow: "#f9e2af",
+    blue: "#89b4fa",
+    magenta: "#f5c2e7",
+    cyan: "#94e2d5",
+    white: "#bac2de",
+  },
+  dracula: {
+    background: "#191a21",
+    foreground: "#f8f8f2",
+    cursor: "#f8f8f2",
+    selectionBackground: "rgba(189, 147, 249, 0.25)",
+    black: "#21222c",
+    red: "#ff5555",
+    green: "#50fa7b",
+    yellow: "#f1fa8c",
+    blue: "#bd93f9",
+    magenta: "#ff79c6",
+    cyan: "#8be9fd",
+    white: "#f8f8f2",
+  },
+};
+
+const SPEEDS = [1, 1.5, 2];
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+export class ForkCastElement extends HTMLElement {
+  static get observedAttributes(): string[] {
+    return ["src", "autoplay", "theme"];
+  }
+
+  private readonly shadow: ShadowRoot;
+  private term: Terminal | null = null;
+  private controller: PlayerController | null = null;
+  private adapter: SandboxAdapter = new BashkitWasmAdapter();
+  private currentCast: ForkCastFile | null = null;
+  private mounted = false;
+
+  // DOM refs
+  private titleEl!: HTMLElement;
+  private badgeEl!: HTMLElement;
+  private badgeTextEl!: HTMLElement;
+  private bannerEl!: HTMLElement;
+  private bannerTextEl!: HTMLElement;
+  private bannerRetryBtn!: HTMLButtonElement;
+  private termHostEl!: HTMLElement;
+  private errorPanelEl!: HTMLElement;
+  private playBtn!: HTMLButtonElement;
+  private timeEl!: HTMLElement;
+  private timelineEl!: HTMLElement;
+  private fillEl!: HTMLElement;
+  private checkpointsEl!: HTMLElement;
+  private speedBtn!: HTMLButtonElement;
+  private takeOverBtn!: HTMLButtonElement;
+  private resetFrameBtn!: HTMLButtonElement;
+  private returnBtn!: HTMLButtonElement;
+  private shellEl!: HTMLElement;
+
+  constructor() {
+    super();
+    this.shadow = this.attachShadow({ mode: "open" });
+    this.buildDom();
+  }
+
+  connectedCallback(): void {
+    this.mounted = true;
+    this.applyTheme();
+    this.ensureTerminal();
+
+    if (this.currentCast) {
+      this.activateCast(this.currentCast);
+      return;
+    }
+
+    const src = this.getAttribute("src");
+    if (src) {
+      void this.loadFromUrl(src);
+      return;
+    }
+
+    const inlineScript = this.querySelector('script[type="application/json"]');
+    if (inlineScript?.textContent?.trim()) {
+      this.loadFromJsonText(inlineScript.textContent);
+    }
+  }
+
+  disconnectedCallback(): void {
+    this.mounted = false;
+    this.controller?.dispose();
+    this.controller = null;
+    this.term?.dispose();
+    this.term = null;
+  }
+
+  attributeChangedCallback(name: string, oldVal: string | null, newVal: string | null): void {
+    if (!this.mounted || oldVal === newVal) return;
+    if (name === "src" && newVal) {
+      void this.loadFromUrl(newVal);
+    } else if (name === "theme") {
+      this.applyTheme();
+    }
+  }
+
+  setAdapter(adapter: SandboxAdapter): void {
+    this.adapter = adapter;
+    if (this.controller && this.currentCast) {
+      this.activateCast(this.currentCast);
+    }
+  }
+
+  load(cast: ForkCastFile): void {
+    const validated = validateCast(cast);
+    if (!validated.ok) {
+      this.showFatalError(`Invalid .fcast recording:\n${validated.errors.join("\n")}`);
+      return;
+    }
+    this.currentCast = validated.cast;
+    if (this.mounted) {
+      this.activateCast(validated.cast);
+    }
+  }
+
+  play(): void {
+    this.controller?.play();
+  }
+
+  pause(): void {
+    this.controller?.pause();
+  }
+
+  takeOver(): Promise<void> {
+    return this.controller ? this.controller.takeOver() : Promise.resolve();
+  }
+
+  resetFrame(): Promise<void> {
+    return this.controller ? this.controller.resetFrame() : Promise.resolve();
+  }
+
+  returnToCast(): void {
+    this.controller?.returnToCast();
+  }
+
+  private buildDom(): void {
+    const style = document.createElement("style");
+    style.textContent = `${xtermCss}\n${PLAYER_STYLES}`;
+
+    this.shadow.innerHTML = "";
+    this.shadow.appendChild(style);
+
+    const shell = document.createElement("div");
+    shell.className = "fc-shell";
+    shell.innerHTML = `
+      <div class="fc-header">
+        <div class="fc-header-left">
+          <div class="fc-dots" aria-hidden="true">
+            <span class="fc-dot red"></span>
+            <span class="fc-dot yellow"></span>
+            <span class="fc-dot green"></span>
+          </div>
+          <span class="fc-title">ForkCast Player</span>
+        </div>
+        <span class="fc-badge replay">
+          <span class="fc-badge-dot"></span>
+          <span class="fc-badge-text">REPLAY</span>
+        </span>
+      </div>
+      <div class="fc-banner info" hidden>
+        <span class="fc-banner-text"></span>
+        <button type="button" class="fc-btn fc-banner-retry fc-hidden">Retry</button>
+      </div>
+      <div class="fc-terminal-wrap">
+        <div class="fc-term-host"></div>
+        <div class="fc-error-panel fc-hidden"></div>
+      </div>
+      <div class="fc-controls">
+        <button type="button" class="fc-btn fc-play" title="Play / Pause">▶ Play</button>
+        <span class="fc-time">00:00 / 00:00</span>
+        <div class="fc-timeline" role="slider" aria-label="Playback timeline" tabindex="0">
+          <div class="fc-track">
+            <div class="fc-fill" style="width: 0%"></div>
+            <div class="fc-checkpoints"></div>
+          </div>
+        </div>
+        <div class="fc-actions-right">
+          <button type="button" class="fc-btn fc-speed" title="Playback speed">1x</button>
+          <button type="button" class="fc-btn primary fc-takeover">⚡ Take Over</button>
+          <button type="button" class="fc-btn fc-reset fc-hidden">↺ Reset Frame</button>
+          <button type="button" class="fc-btn live-action fc-return fc-hidden">← Return to Cast</button>
+        </div>
+      </div>
+    `;
+
+    this.shadow.appendChild(shell);
+    this.shellEl = shell;
+    this.titleEl = shell.querySelector(".fc-title")!;
+    this.badgeEl = shell.querySelector(".fc-badge")!;
+    this.badgeTextEl = shell.querySelector(".fc-badge-text")!;
+    this.bannerEl = shell.querySelector(".fc-banner")!;
+    this.bannerTextEl = shell.querySelector(".fc-banner-text")!;
+    this.bannerRetryBtn = shell.querySelector(".fc-banner-retry")!;
+    this.termHostEl = shell.querySelector(".fc-term-host")!;
+    this.errorPanelEl = shell.querySelector(".fc-error-panel")!;
+    this.playBtn = shell.querySelector(".fc-play")!;
+    this.timeEl = shell.querySelector(".fc-time")!;
+    this.timelineEl = shell.querySelector(".fc-timeline")!;
+    this.fillEl = shell.querySelector(".fc-fill")!;
+    this.checkpointsEl = shell.querySelector(".fc-checkpoints")!;
+    this.speedBtn = shell.querySelector(".fc-speed")!;
+    this.takeOverBtn = shell.querySelector(".fc-takeover")!;
+    this.resetFrameBtn = shell.querySelector(".fc-reset")!;
+    this.returnBtn = shell.querySelector(".fc-return")!;
+
+    this.playBtn.addEventListener("click", () => {
+      const state = this.controller?.state;
+      if (!state) return;
+      if (state.mode === "PLAYING") this.controller?.pause();
+      else this.controller?.play();
+    });
+
+    this.speedBtn.addEventListener("click", () => {
+      if (!this.controller) return;
+      const cur = this.controller.state.speed;
+      const idx = SPEEDS.indexOf(cur);
+      const next = SPEEDS[(idx + 1) % SPEEDS.length];
+      this.controller.setSpeed(next);
+    });
+
+    this.takeOverBtn.addEventListener("click", () => void this.controller?.takeOver());
+    this.bannerRetryBtn.addEventListener("click", () => void this.controller?.takeOver());
+    this.resetFrameBtn.addEventListener("click", () => void this.controller?.resetFrame());
+    this.returnBtn.addEventListener("click", () => this.controller?.returnToCast());
+
+    this.timelineEl.addEventListener("click", (ev) => {
+      if (!this.controller || !this.currentCast) return;
+      const target = ev.target as HTMLElement;
+      if (target.closest(".fc-cp-dot")) return;
+      const rect = this.timelineEl.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      this.controller.seek(ratio * this.controller.state.duration);
+    });
+  }
+
+  private applyTheme(): void {
+    const name = this.getAttribute("theme") ?? "tokyo-night";
+    const theme = THEMES[name] ?? THEMES["tokyo-night"];
+    if (theme.background) {
+      this.shellEl.style.setProperty("--fc-bg", theme.background);
+    }
+    if (this.term) {
+      this.term.options.theme = theme;
+    }
+  }
+
+  private ensureTerminal(): void {
+    if (this.term) return;
+    const name = this.getAttribute("theme") ?? "tokyo-night";
+    const theme = THEMES[name] ?? THEMES["tokyo-night"];
+    const term = new Terminal({
+      cols: 84,
+      rows: 22,
+      cursorBlink: true,
+      fontSize: 13.5,
+      lineHeight: 1.25,
+      fontFamily:
+        'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+      theme,
+      convertEol: false,
+    });
+    term.open(this.termHostEl);
+    term.onData((data) => {
+      void this.controller?.handleTerminalInput(data);
+    });
+    this.term = term;
+  }
+
+  private async loadFromUrl(url: string): Promise<void> {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching ${url}`);
+      }
+      const text = await res.text();
+      this.loadFromJsonText(text);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.showFatalError(`Failed to load recording from "${url}": ${msg}`);
+    }
+  }
+
+  private loadFromJsonText(raw: string): void {
+    try {
+      const parsed = JSON.parse(raw);
+      const validated = validateCast(parsed);
+      if (!validated.ok) {
+        this.showFatalError(`Invalid .fcast file:\n${validated.errors.join("\n")}`);
+        return;
+      }
+      this.currentCast = validated.cast;
+      this.activateCast(validated.cast);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.showFatalError(`Could not parse .fcast JSON: ${msg}`);
+    }
+  }
+
+  private showFatalError(message: string): void {
+    this.termHostEl.classList.add("fc-hidden");
+    this.errorPanelEl.classList.remove("fc-hidden");
+    this.errorPanelEl.textContent = message;
+  }
+
+  private activateCast(cast: ForkCastFile): void {
+    this.errorPanelEl.classList.add("fc-hidden");
+    this.termHostEl.classList.remove("fc-hidden");
+    this.ensureTerminal();
+
+    this.titleEl.textContent = cast.meta.title;
+    this.term!.resize(cast.meta.cols, cast.meta.rows);
+
+    this.controller?.dispose();
+    const sink = {
+      write: (data: string) => this.term?.write(data),
+      reset: () => this.term?.reset(),
+      clear: () => this.term?.clear(),
+      focus: () => this.term?.focus(),
+    };
+    this.controller = new PlayerController(sink, this.adapter, (snapshot) =>
+      this.renderState(snapshot)
+    );
+    this.controller.load(cast);
+    this.renderCheckpointDots(cast);
+
+    if (this.getAttribute("autoplay") === "true") {
+      this.controller.play();
+    }
+  }
+
+  private renderCheckpointDots(cast: ForkCastFile): void {
+    this.checkpointsEl.innerHTML = "";
+    const duration = this.controller?.state.duration || 1;
+    cast.checkpoints.forEach((cp, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fc-cp-dot";
+      btn.dataset.cpIndex = String(idx);
+      const pct = Math.max(0, Math.min(100, (cp.timeSec / duration) * 100));
+      btn.style.left = `${pct}%`;
+      btn.title = cp.label
+        ? `${cp.label} — ${cp.command} (${formatClock(cp.timeSec)})`
+        : `${cp.command} (${formatClock(cp.timeSec)})`;
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.controller?.seek(cp.timeSec);
+      });
+      this.checkpointsEl.appendChild(btn);
+    });
+  }
+
+  private renderState(snap: PlayerSnapshot): void {
+    const pct = snap.duration > 0 ? Math.max(0, Math.min(100, (snap.currentTime / snap.duration) * 100)) : 0;
+    this.fillEl.style.width = `${pct}%`;
+    this.timeEl.textContent = `${formatClock(snap.currentTime)} / ${formatClock(snap.duration)}`;
+    this.speedBtn.textContent = `${snap.speed}x`;
+
+    const isLive = snap.mode === "LIVE_TAKEOVER";
+    const isLoading = snap.mode === "LOADING_SANDBOX";
+    const isPlaying = snap.mode === "PLAYING";
+
+    this.playBtn.textContent = isPlaying ? "⏸ Pause" : "▶ Play";
+    this.playBtn.disabled = isLive || isLoading;
+    this.speedBtn.disabled = isLive || isLoading;
+
+    this.takeOverBtn.classList.toggle("fc-hidden", isLive);
+    this.takeOverBtn.disabled = isLoading;
+    this.takeOverBtn.textContent = isLoading ? "Loading WASM…" : "⚡ Take Over";
+
+    this.resetFrameBtn.classList.toggle("fc-hidden", !isLive);
+    this.returnBtn.classList.toggle("fc-hidden", !isLive && !isLoading);
+
+    this.badgeEl.className = `fc-badge ${isLive ? "live" : isLoading ? "loading" : "replay"}`;
+    this.badgeTextEl.textContent = isLive
+      ? `LIVE WASM · ${snap.cwd}`
+      : isLoading
+        ? "LOADING WASM"
+        : "REPLAY";
+
+    if (snap.errorMessage) {
+      this.bannerEl.hidden = false;
+      this.bannerEl.className = "fc-banner error";
+      this.bannerTextEl.textContent = snap.errorMessage;
+      this.bannerRetryBtn.classList.remove("fc-hidden");
+    } else if (isLive) {
+      this.bannerEl.hidden = false;
+      this.bannerEl.className = "fc-banner info";
+      this.bannerTextEl.textContent = snap.activeCheckpoint
+        ? `Forked after: ${snap.activeCheckpoint.command} (${formatClock(snap.currentTime)})`
+        : `Forked at initial state (${formatClock(snap.currentTime)})`;
+      this.bannerRetryBtn.classList.add("fc-hidden");
+    } else if (isLoading && snap.loadingMessage) {
+      this.bannerEl.hidden = false;
+      this.bannerEl.className = "fc-banner info";
+      this.bannerTextEl.textContent = snap.loadingMessage;
+      this.bannerRetryBtn.classList.add("fc-hidden");
+    } else {
+      this.bannerEl.hidden = true;
+      this.bannerRetryBtn.classList.add("fc-hidden");
+    }
+
+    const dots = this.checkpointsEl.querySelectorAll<HTMLButtonElement>(".fc-cp-dot");
+    dots.forEach((dot, idx) => {
+      dot.classList.toggle("active", idx === snap.activeCheckpointIndex);
+    });
+  }
+}
+
+export function registerForkCastElement(tagName = "fork-cast"): void {
+  if (typeof customElements === "undefined") return;
+  if (!customElements.get(tagName)) {
+    customElements.define(tagName, ForkCastElement);
+  }
+}
