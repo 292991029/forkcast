@@ -1,5 +1,7 @@
 # ForkCast
 
+English · [简体中文](./README.zh-CN.md)
+
 > Lightweight terminal replays that readers can **pause and take over** inside an in-browser WebAssembly Bash sandbox — zero backend, zero `COOP/COEP` headers, zero upfront WASM download.
 
 ## Highlights

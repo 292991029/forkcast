@@ -1,0 +1,146 @@
+# ForkCast 使用说明书
+
+[English](./README.md) · 简体中文
+
+> **像 `asciinema` 一样轻量嵌入静态博客和开源文档，但读者可以在任意一帧暂停并「接管终端」，原地进入一个装好当下文件、目录与环境变量的浏览器端 WebAssembly Bash 沙盒。**
+>
+> 零后端 · 免 `COOP/COEP` 响应头 · 首屏零 WASM 下载 · 原生 PTY（连全屏 `vi` / `less` 都能跑）
+
+---
+
+## 1. 本地 30 秒启动
+
+```powershell
+cd "d:\agy develop\forkcast"
+npm install   # 首次运行
+npm run dev
+```
+
+打开终端输出的地址即可进入 **ForkCast Studio**。顶部有 3 个页面：
+
+### ① Showcase（演示厅）
+内置 3 个由真实 `@everruns/bashkit-wasm` 预生成的招牌演示：`jq` 日志排障、`sed/awk` 脏 CSV 清洗、Bash 脚本 Debug。
+
+- **首屏直出预览帧**：打开页面不下载 WASM，直接展示静态预览帧。
+- **播放快捷键**（非接管态）：
+  - `Space`：播放 / 暂停
+  - `←` / `→`：快退 / 快进 3 秒
+  - `T`：一键进入实时接管模式
+- **接管终端（`⚡ Take Over`）**：
+  - 鼠标悬停按钮时会静默预取 WASM，点击后将当下时间点对应的 `/workspace` 文件、目录与环境变量恢复到浏览器内 **原生 WASM PTY**。
+  - 支持 `jq`、`awk`、`sed`、`grep`、`find`、`sort`、`uniq` 等 150+ POSIX 命令，也支持直接运行全屏 **`vi /workspace/scan.sh`**、**`less`** 等程序。
+  - 接管中随时点击 **`↺ Reset Frame`** 还原到分叉那一帧；输入 `exit` 或点击 **`← Return to Cast`** 回到原录像。
+- **底部推荐命令按钮**：点击即可自动接管并直接把命令填入执行。
+- **右上角 `📁 Files (N)`**：展开文件透视抽屉，回放时用 `+` / `~` / `-` 标出当前步骤增/改/删的文件，接管时实时读取 `/workspace` 内容。
+- **顶部 `🎯` 随堂挑战横条**：点击 **`✓ Check Solution`** 在隔离临时实例里校验你的改动，绝不打乱正在操作的终端或 `vi` 画面。
+- **控制栏 `🔗` 分享按钮**：复制包含当前时间点与接管状态的直达链接（如 `?demo=script-debug&t=9.5&takeover=1`）。
+
+### ② Live Recorder（实时录制 & 导入 `.cast`）
+1. 在左侧编辑初始 `/workspace` 文件与标题。
+2. 点击 **`● Start Recording`**，在终端里敲完演示命令（每次回车自动记录文件系统 Diff Checkpoint）。
+3. 点击 **`■ Stop & Preview`**，立刻试播、试接管，并在下方 Export 面板下载 `.fcast.json` 或复制嵌入代码。
+4. 已有 `asciinema` v2 录像？直接点 **`↑ Import .cast`** 选文件，会自动挂载当前左侧 `/workspace` 初始文件并升级为可接管版。
+
+### ③ Script-to-Cast（声明式脚本生成）
+填写初始文件和有序命令步骤，点击 **`⚙ Generate Cast`**，由沙盒自动跑出零错别字的 `.fcast.json`，直接预览与导出。
+
+---
+
+## 2. 嵌入自己的博客 / 文档
+
+### 方式一：外链 `.fcast.json`（推荐）
+
+```html
+<script type="module" src="https://你的域名/forkcast/embed/forkcast-player.js"></script>
+<fork-cast src="./demos/jq-triage.fcast.json" theme="tokyo-night"></fork-cast>
+```
+
+### 方式二：单文件内联 JSON（复制即用）
+
+```html
+<script type="module" src="https://你的域名/forkcast/embed/forkcast-player.js"></script>
+<fork-cast theme="tokyo-night">
+  <script type="application/json">{ "version": 1, ... }</script>
+</fork-cast>
+```
+
+> Studio 下方的 **Export & Embed** 面板已经支持一键切换这两种代码并复制。`forkcast-player.js` 首包仅约 **91.8 KB gzip**，`.wasm`（约 3.1 MB gzip）只会在读者点击「Take Over」时按相对路径懒加载。
+
+### `<fork-cast>` 属性与事件速查
+
+| 属性 | 可选值 | 默认 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `src` | URL | — | 外部 `.fcast.json` 文件地址 |
+| `theme` | `tokyo-night` / `catppuccin` / `dracula` | `tokyo-night` | 终端与控制栏配色 |
+| `poster` | `auto` / `none` / 数字秒数 | `auto` | 首屏静止预览帧时间点 |
+| `autoplay` | `"true"` / `"false"` | `"false"` | 加载后自动播放 |
+| `start-at` | 数字秒数 | — | 直接跳到指定秒数 |
+| `auto-takeover` | `"true"` / `"false"` | `"false"` | 加载后直接进入接管模式 |
+
+- **Studio URL 直达参数**：`?demo=<id>&t=<秒数>&takeover=1`
+- **自定义事件**：点击 `🔗` 时派发可取消的 `forkcast-share`（`detail: { timeSec, takeover }`），宿主站点可 `preventDefault()` 自定义分享链接格式。
+
+---
+
+## 3. 给录像加「随堂挑战题」（可选）
+
+在 `.fcast.json` 的 `meta`（或 `ScriptSpec`）里加上可选的 `challenge` 字段，播放器会自动显示 **`✓ Check Solution`** 校验条：
+
+```json
+"challenge": {
+  "goal": "修复 /workspace/scan.sh，使其正确统计 auth.log 的 2 条 ERROR",
+  "verify": "bash /workspace/scan.sh | grep -q 'auth.log: 2 errors'",
+  "hint": "把 TARGET_DIR 指向 /workspace/logs 并过滤 ERROR"
+}
+```
+
+不写该字段时，挑战横条完全隐藏。
+
+---
+
+## 4. 命令行工具（CI 文档防过时）
+
+在项目内可直接用 `node packages/core/bin/forkcast.mjs`（发布到 npm 后即为 `npx forkcast`）：
+
+```powershell
+# 1. 根据脚本 JSON 生成录像，并在 --check 模式下校验每步退出码
+node packages/core/bin/forkcast.mjs build spec.json -o demo.fcast.json --check
+
+# 2. 校验 .fcast.json 格式是否合法
+node packages/core/bin/forkcast.mjs validate demo.fcast.json
+
+# 3. 将存量 asciinema v2 .cast 转为 .fcast.json
+node packages/core/bin/forkcast.mjs import-cast session.cast -o demo.fcast.json --title "My Demo"
+```
+
+在 `spec.json` 的某个 step 中可加 `"expectExitCode": 1` 来放行预期会报错的演示步骤（例如复现 Bug）。
+
+---
+
+## 5. 目录结构与常用命令
+
+```text
+packages/core    # .fcast v1 校验、FS/空目录 Diff、时钟、BashkitWasmAdapter (含 PTY)、录制器、asciinema 导入与 CLI
+packages/player  # LineEditor、PlayerController、<fork-cast> Web Component、独立懒加载 embed 包
+apps/studio      # Showcase 演示厅 + Live Recorder + Script-to-Cast + Export 静态站点
+docs/spec        # 架构与协议规范文档
+schemas/         # fcast.v1.schema.json
+```
+
+```powershell
+npm run build                               # 构建 core、player（含 embed 包）与 studio
+npm run test                                # 运行 core + player 单元测试
+npm run typecheck                           # 全量 TypeScript 类型检查
+npm run build:demos --workspace=@forkcast/studio   # 用真实 WASM 重新生成 3 个内置 Demo
+```
+
+### 部署到 GitHub Pages / 任意静态托管
+执行 `npm run build` 后，直接把 **`apps/studio/dist/`** 整个目录上传到 GitHub Pages / Cloudflare Pages / Vercel 即可：
+- 无需配置任何 `COOP`/`COEP` 响应头
+- `dist/embed/forkcast-player.js` 及懒加载 `.wasm` 使用纯相对路径，挂在任意子路径（如 `/forkcast/`）下都能正常加载。
+
+---
+
+## 6. 开源协议
+
+MIT
