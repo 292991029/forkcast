@@ -20,6 +20,64 @@ function commonPrefix(items: string[]): string {
   return prefix;
 }
 
+function prevCodePointIndex(str: string, index: number): number {
+  if (index <= 0) return 0;
+  const low = str.charCodeAt(index - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+    const high = str.charCodeAt(index - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return index - 2;
+  }
+  return index - 1;
+}
+
+function nextCodePointIndex(str: string, index: number): number {
+  if (index >= str.length) return str.length;
+  const high = str.charCodeAt(index);
+  if (high >= 0xd800 && high <= 0xdbff && index + 1 < str.length) {
+    const low = str.charCodeAt(index + 1);
+    if (low >= 0xdc00 && low <= 0xdfff) return index + 2;
+  }
+  return index + 1;
+}
+
+function countCodePoints(str: string): number {
+  let count = 0;
+  let i = 0;
+  while (i < str.length) {
+    i = nextCodePointIndex(str, i);
+    count += 1;
+  }
+  return count;
+}
+
+function skipEscapeSequence(data: string, start: number): number {
+  const next = data[start + 1];
+  if (next === undefined) return data.length;
+  // OSC (\x1b]...\x07 or \x1b]...\x1b\\) and DCS/APC/PM/SOS (\x1bP/_/^/X...\x1b\\)
+  if (next === "]" || next === "P" || next === "_" || next === "^" || next === "X") {
+    let j = start + 2;
+    while (j < data.length) {
+      if (next === "]" && data[j] === "\x07") return j + 1;
+      if (data[j] === "\x1b" && data[j + 1] === "\\") return j + 2;
+      j += 1;
+    }
+    return data.length;
+  }
+  // SS2 / SS3 / charset designation sequences take one following byte
+  if (
+    next === "O" ||
+    next === "N" ||
+    next === "(" ||
+    next === ")" ||
+    next === "*" ||
+    next === "+"
+  ) {
+    return Math.min(data.length, start + 3);
+  }
+  // Single-character ESC sequence (e.g., \x1b=, \x1b>, \x1bM)
+  return Math.min(data.length, start + 2);
+}
+
 export class LineEditor {
   private readonly callbacks: LineEditorCallbacks;
   private prompt = "$ ";
@@ -60,7 +118,7 @@ export class LineEditor {
   }
 
   private redrawLine(): void {
-    const back = this.buffer.length - this.cursor;
+    const back = countCodePoints(this.buffer.slice(this.cursor));
     let seq = `\r${this.prompt}${this.buffer}\x1b[K`;
     if (back > 0) {
       seq += `\x1b[${back}D`;
@@ -95,10 +153,13 @@ export class LineEditor {
     const token = match ? match[1] : "";
 
     let candidates: string[];
+    this.busy = true;
     try {
       candidates = await this.callbacks.onComplete(token);
     } catch {
       return;
+    } finally {
+      this.busy = false;
     }
     if (candidates.length === 0) return;
 
@@ -146,7 +207,7 @@ export class LineEditor {
         }
         if (rest.startsWith("C")) {
           if (this.cursor < this.buffer.length) {
-            this.cursor += 1;
+            this.cursor = nextCodePointIndex(this.buffer, this.cursor);
             this.redrawLine();
           }
           i += 3;
@@ -154,7 +215,7 @@ export class LineEditor {
         }
         if (rest.startsWith("D")) {
           if (this.cursor > 0) {
-            this.cursor -= 1;
+            this.cursor = prevCodePointIndex(this.buffer, this.cursor);
             this.redrawLine();
           }
           i += 3;
@@ -174,7 +235,8 @@ export class LineEditor {
         }
         if (rest.startsWith("3~")) {
           if (this.cursor < this.buffer.length) {
-            this.buffer = this.buffer.slice(0, this.cursor) + this.buffer.slice(this.cursor + 1);
+            const endIdx = nextCodePointIndex(this.buffer, this.cursor);
+            this.buffer = this.buffer.slice(0, this.cursor) + this.buffer.slice(endIdx);
             this.redrawLine();
           }
           i += 4;
@@ -186,6 +248,11 @@ export class LineEditor {
           j++;
         }
         i = j + 1;
+        continue;
+      }
+
+      if (data[i] === "\x1b") {
+        i = skipEscapeSequence(data, i);
         continue;
       }
 
@@ -218,8 +285,9 @@ export class LineEditor {
       // Backspace (DEL or BS)
       if (ch === "\x7f" || ch === "\b") {
         if (this.cursor > 0) {
-          this.buffer = this.buffer.slice(0, this.cursor - 1) + this.buffer.slice(this.cursor);
-          this.cursor -= 1;
+          const prevIdx = prevCodePointIndex(this.buffer, this.cursor);
+          this.buffer = this.buffer.slice(0, prevIdx) + this.buffer.slice(this.cursor);
+          this.cursor = prevIdx;
           this.redrawLine();
         }
         i += 1;

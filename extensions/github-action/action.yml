@@ -31,28 +31,40 @@ runs:
     - name: Run ForkCast CLI
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_FILE: ${{ inputs.input }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_CHECK: ${{ inputs.check }}
+        INPUT_FAIL_ON_SECRETS: ${{ inputs.fail-on-secrets }}
       run: |
         set -euo pipefail
-        CLI="packages/core/bin/forkcast.mjs"
-        if [ "${{ inputs.mode }}" = "validate" ]; then
-          ARGS=(validate "${{ inputs.input }}")
-          if [ "${{ inputs.fail-on-secrets }}" = "true" ]; then
+        if [ -f "packages/core/bin/forkcast.mjs" ]; then
+          CMD=(node "packages/core/bin/forkcast.mjs")
+        elif [ -x "node_modules/.bin/forkcast" ]; then
+          CMD=("node_modules/.bin/forkcast")
+        else
+          CMD=(npx --no-install forkcast)
+        fi
+        if [ "$INPUT_MODE" = "validate" ]; then
+          ARGS=(validate "$INPUT_FILE")
+          if [ "$INPUT_FAIL_ON_SECRETS" = "true" ]; then
             ARGS+=(--fail-on-secrets)
           fi
-          node "$CLI" "${ARGS[@]}"
-        elif [ "${{ inputs.mode }}" = "build" ]; then
-          ARGS=(build "${{ inputs.input }}")
-          if [ -n "${{ inputs.output }}" ]; then
-            ARGS+=(-o "${{ inputs.output }}")
+          "${CMD[@]}" "${ARGS[@]}"
+        elif [ "$INPUT_MODE" = "build" ]; then
+          ARGS=(build "$INPUT_FILE")
+          if [ -n "$INPUT_OUTPUT" ]; then
+            ARGS+=(-o "$INPUT_OUTPUT")
           fi
-          if [ "${{ inputs.check }}" = "true" ]; then
+          if [ "$INPUT_CHECK" = "true" ]; then
             ARGS+=(--check)
           fi
-          if [ "${{ inputs.fail-on-secrets }}" = "true" ]; then
+          if [ "$INPUT_FAIL_ON_SECRETS" = "true" ]; then
             ARGS+=(--fail-on-secrets)
           fi
-          node "$CLI" "${ARGS[@]}"
+          "${CMD[@]}" "${ARGS[@]}"
         else
-          echo "Unknown mode: ${{ inputs.mode }}" >&2
+          echo "Unknown mode: $INPUT_MODE" >&2
           exit 1
         fi

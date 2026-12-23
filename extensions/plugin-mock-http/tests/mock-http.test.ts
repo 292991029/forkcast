@@ -92,4 +92,42 @@ describe("createMockHttpPlugin", () => {
       pty.dispose();
     }
   });
+
+  it("handles malformed percent-encoding, invalid dynamic routes, 204 undefined body, and normalized -o paths", async () => {
+    const adapter = new BashkitWasmAdapter({
+      wasmInput: readFileSync(wasmPath),
+      plugins: [
+        createMockHttpPlugin({
+          routes: [
+            { method: "GET", path: "/items/:id", body: (req) => ({ id: req.params.id }) },
+            { method: "DELETE", path: "/items/:id", status: 204, body: undefined },
+          ],
+        }),
+      ],
+    });
+    await adapter.init();
+    const session = await adapter.createSession({
+      cwd: "/workspace/sub",
+      env: {},
+      files: {
+        "/workspace/mock-routes.json": JSON.stringify([null, { nope: true }, { path: "bad" }]),
+      },
+    });
+    try {
+      const badPct = await session.execute("curl -s https://api.demo/items/%E0%A4%A");
+      expect(badPct.exitCode).toBe(0);
+      expect(badPct.stdout).toContain("mock_route_not_found");
+
+      const del = await session.execute("curl -si -X DELETE https://api.demo/items/1");
+      expect(del.exitCode).toBe(0);
+      expect(del.stdout).toContain("HTTP/1.1 204 No Content");
+      expect(del.stdout.endsWith("\r\n\r\n")).toBe(true);
+
+      await session.execute("curl -s https://api.demo/items/7 -o ../saved.json");
+      const saved = await session.execute("jq -r '.id' /workspace/saved.json");
+      expect(saved.stdout.trim()).toBe("7");
+    } finally {
+      session.dispose();
+    }
+  });
 });

@@ -102,4 +102,39 @@ describe("renderCastCardSvg", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("strips illegal XML control chars, parses 256/truecolor SGR, escapes markdown, and validates --max-lines", () => {
+    const cast = sampleCast();
+    cast.events = [
+      [
+        0,
+        "o",
+        "\x1b[38;5;196mred256\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[48;5;31m\x1b[0m\x00\x07\x1b(B\r\n",
+      ],
+    ];
+    const svg = renderCastCardSvg(cast, { theme: "tokyo-night" });
+    expect(svg).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f]/);
+    expect(svg).toContain("#ff0000"); // 256-color index 196
+    expect(svg).toContain("#010203"); // truecolor rgb(1,2,3)
+    expect(svg).toContain("red256");
+
+    expect(renderReadmeMarkdown("./a (1).svg", "https://example.com/a(b) c", "Demo [v1]")).toBe(
+      "[![Demo \\[v1\\]](./a%20%281%29.svg)](https://example.com/a%28b%29%20c)",
+    );
+
+    const dir = mkdtempSync(join(tmpdir(), "fc-card-arg-"));
+    try {
+      const castPath = join(dir, "demo.fcast.json");
+      writeFileSync(castPath, JSON.stringify(sampleCast()));
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [resolve(process.cwd(), "bin/forkcast-card.mjs"), castPath, "--max-lines", "abc"],
+          { stdio: "pipe" },
+        ),
+      ).toThrow(/Invalid --max-lines/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

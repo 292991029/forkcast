@@ -223,6 +223,9 @@ function isDirInVfs(fs: BashkitFsHandle, fullPath: string): boolean {
   }
 }
 
+const MAX_WALK_DEPTH = 32;
+const MAX_WALK_ENTRIES = 5000;
+
 function walkWorkspaceVfs(
   fs: BashkitFsHandle,
   root: string,
@@ -233,7 +236,11 @@ function walkWorkspaceVfs(
     return { files, dirs };
   }
 
-  const visit = (dirPath: string) => {
+  const visitedDirs = new Set<string>([normalizePath(root)]);
+  let visitedCount = 0;
+
+  const visit = (dirPath: string, depth: number) => {
+    if (depth > MAX_WALK_DEPTH || visitedCount >= MAX_WALK_ENTRIES) return;
     let entries: string[];
     try {
       entries = fs.ls(dirPath);
@@ -242,11 +249,16 @@ function walkWorkspaceVfs(
     }
     for (const name of entries) {
       if (name === "." || name === "..") continue;
+      if (visitedCount >= MAX_WALK_ENTRIES) return;
       const fullPath = normalizePath(joinPath(dirPath, name));
       if (isDirInVfs(fs, fullPath)) {
+        if (visitedDirs.has(fullPath) || depth >= MAX_WALK_DEPTH) continue;
+        visitedDirs.add(fullPath);
+        visitedCount += 1;
         dirs.push(fullPath);
-        visit(fullPath);
+        visit(fullPath, depth + 1);
       } else {
+        visitedCount += 1;
         try {
           const bytes = fs.readFileBytes(fullPath);
           files[fullPath] = bytesToFileEntry(bytes);
@@ -257,7 +269,7 @@ function walkWorkspaceVfs(
     }
   };
 
-  visit(root);
+  visit(normalizePath(root), 0);
   dirs.sort();
   return { files, dirs };
 }

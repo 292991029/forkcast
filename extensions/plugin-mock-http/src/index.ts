@@ -1,4 +1,4 @@
-import type { ForkCastPlugin, PluginBuiltinResult } from "@forkcast/core";
+import { type ForkCastPlugin, normalizePath, type PluginBuiltinResult } from "@forkcast/core";
 
 export interface MockHttpRequest {
   method: string;
@@ -49,7 +49,11 @@ function matchRoutePath(pattern: string, actualPath: string): Record<string, str
     const p = patParts[i];
     const a = actParts[i];
     if (p.startsWith(":")) {
-      params[p.slice(1)] = decodeURIComponent(a);
+      try {
+        params[p.slice(1)] = decodeURIComponent(a);
+      } catch {
+        return null;
+      }
     } else if (p !== a) {
       return null;
     }
@@ -58,8 +62,25 @@ function matchRoutePath(pattern: string, actualPath: string): Record<string, str
 }
 
 function resolveVfsPath(cwd: string, target: string): string {
-  if (target.startsWith("/")) return target;
-  return cwd === "/" ? `/${target}` : `${cwd}/${target}`;
+  if (target.startsWith("/")) return normalizePath(target);
+  return normalizePath(cwd === "/" ? `/${target}` : `${cwd}/${target}`);
+}
+
+function isValidDynamicRoute(item: unknown): item is MockHttpRoute {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return false;
+  const r = item as Record<string, unknown>;
+  if (typeof r.path !== "string" || !r.path.startsWith("/")) return false;
+  if (r.method !== undefined && typeof r.method !== "string") return false;
+  if (r.status !== undefined && (typeof r.status !== "number" || !Number.isInteger(r.status))) {
+    return false;
+  }
+  if (
+    r.headers !== undefined &&
+    (typeof r.headers !== "object" || r.headers === null || Array.isArray(r.headers))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function parseCurlArgs(argv: string[]): {
@@ -171,7 +192,7 @@ export function createMockHttpPlugin(options: MockHttpOptions = {}): ForkCastPlu
           if (ctx.fs.exists(routesFile)) {
             const rawJson = JSON.parse(ctx.fs.readFile(routesFile));
             if (Array.isArray(rawJson)) {
-              dynamicRoutes = rawJson as MockHttpRoute[];
+              dynamicRoutes = rawJson.filter(isValidDynamicRoute);
             }
           }
         } catch {
@@ -216,7 +237,11 @@ export function createMockHttpPlugin(options: MockHttpOptions = {}): ForkCastPlu
           const resolvedBody =
             typeof matched.body === "function" ? matched.body(req) : matched.body;
           bodyText =
-            typeof resolvedBody === "string" ? resolvedBody : JSON.stringify(resolvedBody, null, 2);
+            resolvedBody === undefined
+              ? ""
+              : typeof resolvedBody === "string"
+                ? resolvedBody
+                : JSON.stringify(resolvedBody, null, 2);
         } else {
           bodyText = JSON.stringify(
             {
@@ -245,7 +270,7 @@ export function createMockHttpPlugin(options: MockHttpOptions = {}): ForkCastPlu
           }
           out += "\r\n";
         }
-        if (!parsed.headOnly) {
+        if (!parsed.headOnly && bodyText.length > 0) {
           out += bodyText.endsWith("\n") ? bodyText : `${bodyText}\n`;
         }
 

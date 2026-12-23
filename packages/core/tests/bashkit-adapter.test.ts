@@ -281,4 +281,41 @@ describe("BashkitWasmAdapter", () => {
       pty.dispose();
     }
   });
+
+  it("terminates walkWorkspaceVfs safely on cyclic or deeply nested directories", async () => {
+    const adapter = new BashkitWasmAdapter({
+      loadModule: async () => ({
+        initBashkit: async () => {},
+        Bash: class {
+          async execute() {
+            return { stdout: "", stderr: "", exitCode: 0 };
+          }
+          fs() {
+            return {
+              readFile: () => "",
+              readFileBytes: () => new TextEncoder().encode("ok"),
+              writeFile: () => {},
+              writeFileBytes: () => {},
+              exists: () => true,
+              mkdir: () => {},
+              remove: () => {},
+              ls: (p: string) => {
+                // Simulate an infinite symlink-like directory cycle /workspace/loop/loop/...
+                if (p.endsWith("/file.txt")) throw new Error("ENOTDIR");
+                if (p === "/workspace" || p.endsWith("/loop")) return ["loop", "file.txt"];
+                return [];
+              },
+            };
+          }
+        },
+      }),
+    });
+    await adapter.init();
+    const session = await adapter.createSession({ cwd: "/workspace", env: {}, files: {} });
+    const state = await session.getState();
+    // Depth cap is 32 -> must terminate with bounded dirs/files
+    expect(state.dirs!.length).toBeLessThanOrEqual(33);
+    expect(Object.keys(state.files).length).toBeGreaterThan(0);
+    session.dispose();
+  });
 });

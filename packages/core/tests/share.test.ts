@@ -84,4 +84,17 @@ describe("URL-hash cast sharing", () => {
       .replace(/=+$/g, "");
     await expect(decodeCastFromHash(`r1.${bad}`)).rejects.toThrow(/invalid shared recording/i);
   });
+
+  it("compresses and decompresses large payloads without backpressure deadlock", async () => {
+    const cast = makeSampleCast();
+    // Create a >200 KB repetitive payload that fills CompressionStream internal buffer
+    cast.initialState.files["/workspace/big.txt"] = "forkcast-backpressure-test-line\n".repeat(
+      7000,
+    );
+    const token = await encodeCastToHash(cast, 200_000);
+    const decoded = await decodeCastFromHash(token, 200_000);
+    expect(decoded.initialState.files["/workspace/big.txt"]).toBe(
+      cast.initialState.files["/workspace/big.txt"],
+    );
+  });
 });

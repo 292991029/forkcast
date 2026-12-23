@@ -82,14 +82,21 @@ export interface CastValidationLimits {
   maxFiles: number;
   maxFileBytes: number;
   maxTotalBytes: number;
+  maxEventBytes?: number;
   maxCheckpoints: number;
   maxEvents: number;
 }
+
+const MAX_COLS = 1000;
+const MAX_ROWS = 500;
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 export const DEFAULT_VALIDATION_LIMITS: Readonly<CastValidationLimits> = {
   maxFiles: 500,
   maxFileBytes: 1024 * 1024,
   maxTotalBytes: 10 * 1024 * 1024,
+  maxEventBytes: 10 * 1024 * 1024,
   maxCheckpoints: 1000,
   maxEvents: 100_000,
 };
@@ -124,6 +131,7 @@ function isValidFileEntry(value: unknown): value is FileEntry {
   if (typeof value === "string") return true;
   if (!isPlainObject(value)) return false;
   if (value.encoding !== "base64" || typeof value.data !== "string") return false;
+  if (!BASE64_RE.test(value.data)) return false;
   if (value.mode !== undefined && typeof value.mode !== "number") return false;
   return true;
 }
@@ -135,12 +143,20 @@ function estimateFileEntryBytes(entry: FileEntry): number {
   return Math.ceil((entry.data.length * 3) / 4);
 }
 
-function validateStringRecord(obj: unknown, label: string, errors: string[]): void {
+function validateStringRecord(obj: unknown, label: string, errors: string[], isEnv = false): void {
   if (!isPlainObject(obj)) {
     errors.push(`${label} must be an object mapping strings to strings.`);
     return;
   }
   for (const [key, val] of Object.entries(obj)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+      errors.push(`${label} contains forbidden key "${key}".`);
+      continue;
+    }
+    if (isEnv && (key.length === 0 || key.includes("=") || key.includes("\0"))) {
+      errors.push(`${label} contains invalid environment variable name "${key}".`);
+      continue;
+    }
     if (typeof val !== "string") {
       errors.push(`${label}["${key}"] must be a string.`);
     }
@@ -170,6 +186,10 @@ function validateFileRecord(
     );
   }
   for (const [path, entry] of entries) {
+    if (FORBIDDEN_OBJECT_KEYS.has(path)) {
+      errors.push(`${label} contains forbidden key "${path}".`);
+      continue;
+    }
     if (!isSafeAbsolutePosixPath(path)) {
       errors.push(
         `${label} path "${path}" must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
@@ -201,6 +221,7 @@ export function validateCast(
 interface TimelineCursor {
   checkpoints: number;
   events: number;
+  eventBytes: number;
   checkpointIds: Set<string>;
   files: FileTracking;
 }
@@ -236,11 +257,11 @@ function validateTimeline(
     if (typeof meta.title !== "string" || meta.title.trim().length === 0) {
       errors.push("meta.title must be a non-empty string.");
     }
-    if (!isPositiveInteger(meta.cols)) {
-      errors.push("meta.cols must be a positive integer.");
+    if (!isPositiveInteger(meta.cols) || meta.cols > MAX_COLS) {
+      errors.push(`meta.cols must be a positive integer <= ${MAX_COLS}.`);
     }
-    if (!isPositiveInteger(meta.rows)) {
-      errors.push("meta.rows must be a positive integer.");
+    if (!isPositiveInteger(meta.rows) || meta.rows > MAX_ROWS) {
+      errors.push(`meta.rows must be a positive integer <= ${MAX_ROWS}.`);
     }
     if (typeof meta.adapter !== "string" || meta.adapter.trim().length === 0) {
       errors.push("meta.adapter must be a non-empty string.");
@@ -354,7 +375,7 @@ function validateTimeline(
         'initialState.cwd must be a safe absolute POSIX path (no NUL bytes or ".." segments).',
       );
     }
-    validateStringRecord(init.env, "initialState.env", errors);
+    validateStringRecord(init.env, "initialState.env", errors, true);
     validateFileRecord(init.files, "initialState.files", errors, tracking);
     if (init.dirs !== undefined) {
       if (!Array.isArray(init.dirs)) {
@@ -420,7 +441,7 @@ function validateTimeline(
           `${prefix}.cwd must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
         );
       }
-      validateStringRecord(cp.env, `${prefix}.env`, errors);
+      validateStringRecord(cp.env, `${prefix}.env`, errors, true);
 
       if (!isPlainObject(cp.fsDiff)) {
         errors.push(`${prefix}.fsDiff must be an object.`);
@@ -488,6 +509,8 @@ function validateTimeline(
     }
     const start = cursor?.events ?? 0;
     let prevTime = start ? input.events[start - 1][0] : -Infinity;
+    const maxEventBytes = limits.maxEventBytes ?? DEFAULT_VALIDATION_LIMITS.maxEventBytes!;
+    let eventBytes = cursor?.eventBytes ?? 0;
     for (let i = start; i < input.events.length; i++) {
       const ev = input.events[i];
       const prefix = `events[${i}]`;
@@ -511,9 +534,20 @@ function validateTimeline(
       }
       if (typeof data !== "string") {
         errors.push(`${prefix}[2] (data) must be a string.`);
-      } else if (type === "c" && !checkpointIds.has(data)) {
-        errors.push(`${prefix}[2] references unknown checkpoint id "${data}".`);
+      } else {
+        eventBytes += textEncoder.encode(data).byteLength;
+        if (type === "c" && !checkpointIds.has(data)) {
+          errors.push(`${prefix}[2] references unknown checkpoint id "${data}".`);
+        }
       }
+    }
+    if (eventBytes > maxEventBytes) {
+      errors.push(
+        `Total event payload exceeds maxEventBytes limit (${eventBytes} > ${maxEventBytes}).`,
+      );
+    }
+    if (cursor && errors.length === 0) {
+      cursor.eventBytes = eventBytes;
     }
   }
 
@@ -542,6 +576,7 @@ export function createTimelineGuard(
   const cursor: TimelineCursor = {
     checkpoints: 0,
     events: 0,
+    eventBytes: 0,
     checkpointIds: new Set(),
     files: { limits, uniquePaths: new Set(), totalBytes: 0 },
   };

@@ -67,18 +67,16 @@ const BASE_FONT_SIZE = 13.5;
 
 type SubmissionModule = typeof import("./submission-capture.js");
 
-let sharedDefaultAdapter: WorkerBashkitAdapter | null = null;
-
 function defaultWorkerUrl(): URL {
   const workerSpec = "./bashkit-worker.js";
   return new URL(/* @vite-ignore */ workerSpec, import.meta.url);
 }
 
-function getSharedDefaultAdapter(): WorkerBashkitAdapter {
-  if (!sharedDefaultAdapter) {
-    sharedDefaultAdapter = new WorkerBashkitAdapter({ workerUrl: defaultWorkerUrl() });
-  }
-  return sharedDefaultAdapter;
+function createDefaultAdapter(wasmSrc?: string): WorkerBashkitAdapter {
+  return new WorkerBashkitAdapter({
+    workerUrl: defaultWorkerUrl(),
+    ...(wasmSrc ? { wasmInput: wasmSrc } : {}),
+  });
 }
 
 function slugifyTitle(title: string): string {
@@ -155,8 +153,11 @@ export class ForkCastElement extends HTMLElement {
   private submissionMod: SubmissionModule | null = null;
   private submissionHandle: ReturnType<SubmissionModule["createSubmissionRecorder"]> | null = null;
   private submissionLoadPromise: Promise<SubmissionModule> | null = null;
-  private adapter: SandboxAdapter = getSharedDefaultAdapter();
+  private adapter: SandboxAdapter = createDefaultAdapter();
   private customAdapterProvided = false;
+  private copyCmdTimer: ReturnType<typeof setTimeout> | null = null;
+  private shareTimer: ReturnType<typeof setTimeout> | null = null;
+  private prefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private takeOverStartedAt = 0;
   private pendingRecoveryState: SandboxState | null = null;
   private activeStepCommand = "";
@@ -247,9 +248,9 @@ export class ForkCastElement extends HTMLElement {
       return;
     }
 
-    const inlineScript = this.querySelector('script[type="application/json"]');
-    if (inlineScript?.textContent?.trim()) {
-      this.loadFromJsonText(inlineScript.textContent);
+    const inlineEl = this.querySelector('script[type="application/json"], [data-forkcast-json]');
+    if (inlineEl?.textContent?.trim()) {
+      this.loadFromJsonText(inlineEl.textContent);
     }
   }
 
@@ -259,10 +260,25 @@ export class ForkCastElement extends HTMLElement {
     this.resizeObserver = null;
     this.prefetchObserver?.disconnect();
     this.prefetchObserver = null;
+    if (this.copyCmdTimer !== null) {
+      clearTimeout(this.copyCmdTimer);
+      this.copyCmdTimer = null;
+    }
+    if (this.shareTimer !== null) {
+      clearTimeout(this.shareTimer);
+      this.shareTimer = null;
+    }
+    if (this.prefetchTimer !== null) {
+      clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
     this.fetchAbort?.abort();
     this.fetchAbort = null;
     this.controller?.dispose();
     this.controller = null;
+    if (!this.customAdapterProvided) {
+      this.adapter.dispose?.();
+    }
     this.term?.dispose();
     this.term = null;
     this.fitAddon = null;
@@ -285,20 +301,26 @@ export class ForkCastElement extends HTMLElement {
       this.activateCast(this.currentCast);
     } else if (name === "wasm-src") {
       this.applyWasmSrcIfDefault();
+      if (!this.customAdapterProvided && this.controller && this.currentCast) {
+        this.activateCast(this.currentCast);
+      }
     }
   }
 
   private applyWasmSrcIfDefault(): void {
     if (this.customAdapterProvided) return;
     const wasmSrc = this.getAttribute("wasm-src")?.trim();
-    this.adapter = wasmSrc
-      ? new WorkerBashkitAdapter({ workerUrl: defaultWorkerUrl(), wasmInput: wasmSrc })
-      : getSharedDefaultAdapter();
+    this.adapter.dispose?.();
+    this.adapter = createDefaultAdapter(wasmSrc);
   }
 
   private setupViewportPrefetch(): void {
     this.prefetchObserver?.disconnect();
     this.prefetchObserver = null;
+    if (this.prefetchTimer !== null) {
+      clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
     if (!this.mounted || this.getAttribute("prefetch") !== "viewport") return;
     if (typeof IntersectionObserver === "undefined") return;
     this.prefetchObserver = new IntersectionObserver(
@@ -307,12 +329,13 @@ export class ForkCastElement extends HTMLElement {
         this.prefetchObserver?.disconnect();
         this.prefetchObserver = null;
         const warm = () => {
+          this.prefetchTimer = null;
           void this.adapter.prefetch?.();
         };
         if (typeof globalThis.requestIdleCallback === "function") {
           globalThis.requestIdleCallback(warm);
         } else {
-          setTimeout(warm, 150);
+          this.prefetchTimer = setTimeout(warm, 150);
         }
       },
       { rootMargin: "200px" },
@@ -321,6 +344,9 @@ export class ForkCastElement extends HTMLElement {
   }
 
   setAdapter(adapter: SandboxAdapter): void {
+    if (!this.customAdapterProvided) {
+      this.adapter.dispose?.();
+    }
     this.customAdapterProvided = true;
     this.adapter = adapter;
     if (this.controller && this.currentCast) {
@@ -730,7 +756,9 @@ export class ForkCastElement extends HTMLElement {
         // ignore clipboard errors
       }
       this.copyCmdBtn.textContent = "✓";
-      setTimeout(() => {
+      if (this.copyCmdTimer !== null) clearTimeout(this.copyCmdTimer);
+      this.copyCmdTimer = setTimeout(() => {
+        this.copyCmdTimer = null;
         this.copyCmdBtn.textContent = "📋";
       }, 1200);
     });
@@ -780,7 +808,9 @@ export class ForkCastElement extends HTMLElement {
         }
       }
       this.shareBtn.textContent = "✓";
-      setTimeout(() => {
+      if (this.shareTimer !== null) clearTimeout(this.shareTimer);
+      this.shareTimer = setTimeout(() => {
+        this.shareTimer = null;
         this.shareBtn.textContent = "🔗";
       }, 1200);
     });
@@ -801,7 +831,17 @@ export class ForkCastElement extends HTMLElement {
       const state = this.controller?.state;
       if (!state || state.mode === "LIVE_TAKEOVER" || state.mode === "LOADING_SANDBOX") return;
       const target = ev.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
 
       if (ev.key === " ") {
         ev.preventDefault();
@@ -910,12 +950,17 @@ export class ForkCastElement extends HTMLElement {
       return true;
     });
     term.onData((data) => {
-      void this.controller?.handleTerminalInput(data).then(() => {
-        if (data.includes("\r") || data.includes("\n")) {
-          if (this.drawerOpen) void this.refreshFilesDrawer();
-          void this.saveLiveRecoverySnapshot();
-        }
-      });
+      void this.controller
+        ?.handleTerminalInput(data)
+        .then(() => {
+          if (data.includes("\r") || data.includes("\n")) {
+            if (this.drawerOpen) void this.refreshFilesDrawer();
+            void this.saveLiveRecoverySnapshot();
+          }
+        })
+        .catch(() => {
+          // errors are surfaced by the controller banner/capture hooks
+        });
     });
     this.term = term;
     this.fitAddon = fitAddon;

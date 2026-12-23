@@ -96,6 +96,7 @@ export interface SandboxAdapter {
     initialState: SandboxState,
     size: { cols: number; rows: number },
   ): Promise<PtySession>;
+  dispose?(): void;
 }
 
 const UNSUPPORTED_TUI_COMMANDS = new Set([

@@ -176,13 +176,14 @@ test.describe("ForkCast embed, cross-origin, CSP, and external URL E2E", () => {
   });
 
   test("degrades gracefully under strict CSP without wasm-unsafe-eval", async ({ page }) => {
+    const strictCsp =
+      "default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'";
     const { server, url } = await listen((req, res) => {
       const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
       if (pathname === "/csp-test.html") {
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
-          "Content-Security-Policy":
-            "default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+          "Content-Security-Policy": strictCsp,
         });
         res.end(`<!doctype html>
           <html><body>
@@ -192,7 +193,7 @@ test.describe("ForkCast embed, cross-origin, CSP, and external URL E2E", () => {
         return;
       }
       const rel = pathname.replace(/^\/+/, "");
-      if (serveDistFile(res, rel)) return;
+      if (serveDistFile(res, rel, { "Content-Security-Policy": strictCsp })) return;
       res.writeHead(404).end("Not found");
     });
 

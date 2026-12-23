@@ -589,4 +589,57 @@ describe("PlayerController", () => {
       { label: "Has B", passed: false, output: "missing b", exitCode: 1 },
     ]);
   });
+
+  it("caches replay fileCount per checkpoint and cancels LOADING_SANDBOX on seek()", async () => {
+    const sink = makeMockSink();
+    let resolveInit!: () => void;
+    const adapter: SandboxAdapter = {
+      id: "slow-seek",
+      init: () =>
+        new Promise<void>((res) => {
+          resolveInit = res;
+        }),
+      createSession: vi.fn(),
+    };
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    expect(ctrl.state.fileCount).toBe(1);
+    ctrl.seek(2.5);
+    expect(ctrl.state.fileCount).toBe(2);
+    ctrl.seek(5);
+    expect(ctrl.state.fileCount).toBe(1);
+
+    const p = ctrl.takeOver();
+    expect(ctrl.state.mode).toBe("LOADING_SANDBOX");
+    ctrl.seek(1);
+    expect(ctrl.state.mode).toBe("PAUSED");
+    resolveInit();
+    await p;
+    expect(ctrl.state.mode).toBe("PAUSED");
+    expect(adapter.createSession).not.toHaveBeenCalled();
+  });
+
+  it("stays out of LIVE_TAKEOVER if PTY boot send('') fails", async () => {
+    const sink = makeMockSink();
+    const dispose = vi.fn();
+    const adapter: SandboxAdapter = {
+      id: "pty-boot-fail",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn(async () => {
+          throw new Error("boot failed");
+        }),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        dispose,
+      })),
+    };
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    await ctrl.takeOver();
+    expect(ctrl.state.mode).toBe("PAUSED");
+    expect(ctrl.state.errorMessage).toContain("boot failed");
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
 });

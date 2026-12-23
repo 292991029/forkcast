@@ -11,7 +11,22 @@ function defaultEmbedScriptUrl(): string {
 }
 
 function escapeJsonForScriptTag(json: string): string {
-  return json.replace(/<\/script/gi, "<\\/script");
+  return json
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function isSafeScriptUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    return scheme === "http" || scheme === "https";
+  }
+  return true;
 }
 
 function triggerDownload(
@@ -44,7 +59,8 @@ function escapeHtml(text: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function buildStandaloneHtml(title: string, scriptUrl: string, compactJson: string): string {
@@ -211,16 +227,31 @@ export function createExportPanel(
     );
   };
 
+  const resolveCleanUrl = (): { url: string; invalid: boolean } => {
+    const raw = scriptUrl.trim();
+    if (!raw) return { url: defaultEmbedScriptUrl(), invalid: false };
+    if (!isSafeScriptUrl(raw)) return { url: defaultEmbedScriptUrl(), invalid: true };
+    return { url: raw, invalid: false };
+  };
+
   const renderSnippet = () => {
-    const cleanUrl = scriptUrl.trim() || defaultEmbedScriptUrl();
-    urlWarningEl.classList.toggle("hidden", !isLocalEmbedUrl(cleanUrl));
+    const { url: cleanUrl, invalid } = resolveCleanUrl();
+    urlWarningEl.classList.toggle("hidden", !invalid && !isLocalEmbedUrl(cleanUrl));
+    if (invalid) {
+      urlWarningEl.textContent =
+        "Warning: Embed Script URL must use http:, https:, or a safe relative path. Falling back to the default player URL.";
+    } else {
+      urlWarningEl.innerHTML =
+        "Warning: this URL points to localhost or file://. External recipients will not be able to load the player unless you host <code>embed/</code> at a public HTTPS URL.";
+    }
+    const escapedUrl = escapeHtml(cleanUrl);
     if (mode === "external") {
       snippetEl.textContent =
-        `<script type="module" src="${cleanUrl}"></script>\n` +
-        `<fork-cast src="./${filename}" theme="tokyo-night"></fork-cast>`;
+        `<script type="module" src="${escapedUrl}"></script>\n` +
+        `<fork-cast src="./${escapeHtml(filename)}" theme="tokyo-night"></fork-cast>`;
     } else {
       snippetEl.textContent =
-        `<script type="module" src="${cleanUrl}"></script>\n` +
+        `<script type="module" src="${escapedUrl}"></script>\n` +
         `<fork-cast theme="tokyo-night">\n` +
         `  <script type="application/json">${escapeJsonForScriptTag(compactJson)}</script>\n` +
         `</fork-cast>`;
@@ -331,7 +362,12 @@ export function createExportPanel(
         editStatusEl.textContent = "Provide both Challenge Goal and Verify Command.";
         return;
       }
-      challenge = { goal, verify, ...(hint ? { hint } : {}) };
+      challenge = {
+        goal,
+        verify,
+        ...(hint ? { hint } : {}),
+        ...(cast.meta.challenge?.checks ? { checks: cast.meta.challenge.checks } : {}),
+      };
     }
     const suggestions = editSuggestionsEl.value
       .split(/\r?\n/)
@@ -381,7 +417,7 @@ export function createExportPanel(
   });
   dlHtmlBtn.addEventListener("click", () => {
     if (!confirmSecretsSafe("downloading .html")) return;
-    const cleanUrl = scriptUrl.trim() || defaultEmbedScriptUrl();
+    const { url: cleanUrl } = resolveCleanUrl();
     const html = buildStandaloneHtml(cast.meta.title, cleanUrl, compactJson);
     triggerDownload(`${slugify(cast.meta.title)}.html`, html, "text/html;charset=utf-8");
   });

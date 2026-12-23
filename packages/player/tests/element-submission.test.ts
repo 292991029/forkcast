@@ -64,14 +64,69 @@ describe("ForkCastElement production features", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   });
 
-  it("reuses the same shared default adapter across multiple elements", () => {
+  it("isolates default adapters per element and disposes owned adapter on disconnect", async () => {
     const a = document.createElement("fork-cast") as ForkCastElement;
     const b = document.createElement("fork-cast") as ForkCastElement;
     expect(a).toBeInstanceOf(ForkCastElement);
     expect(b).toBeInstanceOf(ForkCastElement);
-    const adapterA = (a as unknown as { adapter: unknown }).adapter;
-    const adapterB = (b as unknown as { adapter: unknown }).adapter;
-    expect(adapterA).toBe(adapterB);
+    const adapterA = (a as unknown as { adapter: { dispose?: () => void } }).adapter;
+    const adapterB = (b as unknown as { adapter: { dispose?: () => void } }).adapter;
+    expect(adapterA).not.toBe(adapterB);
+
+    const disposeSpy = vi.spyOn(adapterA, "dispose");
+    document.body.appendChild(a);
+    // Let xterm's initial Viewport rAF settle in jsdom before disposing
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    a.remove();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("disposes old default adapter and rebinds controller when wasm-src changes after load()", async () => {
+    const el = document.createElement("fork-cast") as ForkCastElement;
+    document.body.appendChild(el);
+    try {
+      el.load(makeCast());
+      const firstAdapter = (el as unknown as { adapter: { dispose?: () => void } }).adapter;
+      const firstCtrlAdapter = (el as unknown as { controller: { adapter: unknown } }).controller
+        .adapter;
+      expect(firstCtrlAdapter).toBe(firstAdapter);
+
+      const disposeSpy = vi.spyOn(firstAdapter, "dispose");
+      el.setAttribute("wasm-src", "https://cdn.example.com/custom.wasm");
+
+      const nextAdapter = (el as unknown as { adapter: unknown }).adapter;
+      const nextCtrlAdapter = (el as unknown as { controller: { adapter: unknown } }).controller
+        .adapter;
+      expect(disposeSpy).toHaveBeenCalledTimes(1);
+      expect(nextAdapter).not.toBe(firstAdapter);
+      expect(nextCtrlAdapter).toBe(nextAdapter);
+    } finally {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      el.remove();
+    }
+  });
+
+  it("loads inline JSON from [data-forkcast-json] and does not intercept Space on BUTTON", async () => {
+    const el = document.createElement("fork-cast") as ForkCastElement;
+    const dataDiv = document.createElement("div");
+    dataDiv.hidden = true;
+    dataDiv.setAttribute("data-forkcast-json", "");
+    dataDiv.textContent = JSON.stringify(makeCast());
+    el.appendChild(dataDiv);
+    el.setAdapter(makeMockPtyAdapter());
+    document.body.appendChild(el);
+    try {
+      const titleEl = el.shadowRoot!.querySelector(".fc-title")!;
+      expect(titleEl.textContent).toContain("Challenge Demo");
+
+      const btn = el.shadowRoot!.querySelector<HTMLButtonElement>(".fc-speed")!;
+      const ev = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      btn.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    } finally {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      el.remove();
+    }
   });
 
   it("records a submission branch and dispatches cancelable forkcast-submission when allow-export-submission is set", async () => {
@@ -104,6 +159,29 @@ describe("ForkCastElement production features", () => {
       exportBtn.click();
       expect(capturedCast).toBe(submission);
     } finally {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      el.remove();
+    }
+  });
+
+  it("disposes old default adapter and rebinds controller when wasm-src changes", async () => {
+    const el = document.createElement("fork-cast") as ForkCastElement;
+    document.body.appendChild(el);
+    try {
+      el.load(makeCast());
+      const firstAdapter = (el as unknown as { adapter: { dispose?: () => void } }).adapter;
+      const firstCtrl = (el as unknown as { controller: unknown }).controller;
+      const disposeSpy = vi.spyOn(firstAdapter, "dispose");
+
+      el.setAttribute("wasm-src", "https://cdn.example.com/custom.wasm");
+
+      const nextAdapter = (el as unknown as { adapter: { dispose?: () => void } }).adapter;
+      const nextCtrl = (el as unknown as { controller: unknown }).controller;
+      expect(disposeSpy).toHaveBeenCalledTimes(1);
+      expect(nextAdapter).not.toBe(firstAdapter);
+      expect(nextCtrl).not.toBe(firstCtrl);
+    } finally {
+      await new Promise((resolve) => setTimeout(resolve, 30));
       el.remove();
     }
   });

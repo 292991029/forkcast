@@ -36,10 +36,12 @@ describe("renderForkCastHtml", () => {
     expect(html).toContain('theme="tokyo-night"');
   });
 
-  it("renders inline JSON safely escaping </script>", () => {
-    const html = renderForkCastHtml("forkcast", '{"note":"</script><b>x</b>"}');
+  it("renders inline JSON safely with v-pre and escapes HTML/script characters", () => {
+    const html = renderForkCastHtml("forkcast", '{"note":"</script><b>{{x}}</b>&"}');
+    expect(html).toContain("v-pre");
+    expect(html).not.toContain('<script type="application/json">');
     expect(html).toContain(
-      '<script type="application/json">{"note":"<\\/script><b>x</b>"}</script>',
+      '<div hidden data-forkcast-json>{"note":"\\u003c/script\\u003e\\u003cb\\u003e{{x}}\\u003c/b\\u003e\\u0026"}</div>',
     );
   });
 

@@ -110,6 +110,9 @@ export class PlayerController {
   private pendingInputs = 0;
   private liveBaseFiles: Record<string, FileEntry> = {};
   private liveFileCount = 0;
+  private cachedFileCountCast: ForkCastFile | null = null;
+  private cachedFileCountIndex = Number.NaN;
+  private cachedFileCount = 0;
   private challengeStatus: ChallengeStatus = "idle";
   private challengeMessage: string | null = null;
   private challengeChecks: ChallengeCheckResult[] = [];
@@ -131,15 +134,31 @@ export class PlayerController {
     });
   }
 
+  private getReplayFileCount(cast: ForkCastFile, cpIndex: number): number {
+    if (this.cachedFileCountCast === cast && this.cachedFileCountIndex === cpIndex) {
+      return this.cachedFileCount;
+    }
+    const count =
+      cpIndex >= 0
+        ? Object.keys(reconstructStateAt(cast, cast.checkpoints[cpIndex].timeSec).state.files)
+            .length
+        : Object.keys(cast.initialState.files).length;
+    this.cachedFileCountCast = cast;
+    this.cachedFileCountIndex = cpIndex;
+    this.cachedFileCount = count;
+    return count;
+  }
+
   get state(): PlayerSnapshot {
     const currentTime = this.clock ? this.clock.currentTime : 0;
     const isLive = this.mode === "LIVE_TAKEOVER";
     const replayCp = this.cast && !isLive ? findCheckpointAt(this.cast, currentTime) : null;
-    const replayFileCount = this.cast
-      ? Object.keys(
-          reconstructStateAt(this.cast, isLive ? this.pausedAtSec : currentTime).state.files,
-        ).length
-      : 0;
+    const replayCpIndex = replayCp?.index ?? -1;
+    const fileCount = isLive
+      ? this.liveFileCount
+      : this.cast
+        ? this.getReplayFileCount(this.cast, replayCpIndex)
+        : 0;
     return {
       mode: this.mode,
       currentTime,
@@ -148,13 +167,13 @@ export class PlayerController {
       loadingMessage: this.loadingMessage,
       errorMessage: this.errorMessage,
       activeCheckpoint: isLive ? this.activeCheckpoint : (replayCp?.checkpoint ?? null),
-      activeCheckpointIndex: isLive ? this.activeCheckpointIndex : (replayCp?.index ?? -1),
+      activeCheckpointIndex: isLive ? this.activeCheckpointIndex : replayCpIndex,
       activeCaption: !isLive ? (replayCp?.checkpoint?.caption ?? null) : null,
       cwd: this.currentCwd,
       isPtyMode: this.ptySession !== null,
       isWorkerFallback: Boolean(this.adapter.isUsingFallback?.()),
       hasPoster: this.posterRendered && this.mode === "IDLE",
-      fileCount: isLive ? this.liveFileCount : replayFileCount,
+      fileCount,
       challenge: this.cast?.meta.challenge ?? null,
       challengeStatus: this.challengeStatus,
       challengeMessage: this.challengeMessage,
@@ -177,6 +196,9 @@ export class PlayerController {
     this.posterRendered = false;
     this.liveBaseFiles = {};
     this.liveFileCount = Object.keys(cast.initialState.files).length;
+    this.cachedFileCountCast = null;
+    this.cachedFileCountIndex = Number.NaN;
+    this.cachedFileCount = 0;
     this.challengeStatus = "idle";
     this.challengeMessage = null;
     this.challengeChecks = [];
@@ -263,6 +285,10 @@ export class PlayerController {
     if (this.mode === "LIVE_TAKEOVER") {
       this.returnToCast();
       if (this.mode === "LIVE_TAKEOVER") return;
+    } else if (this.mode === "LOADING_SANDBOX") {
+      this.takeOverEpoch += 1;
+      this.loadingMessage = null;
+      this.mode = "PAUSED";
     }
     this.posterRendered = false;
     this.errorMessage = null;
@@ -314,24 +340,39 @@ export class PlayerController {
       const targetState = overrideState ?? reconstructed.state;
       const usePty = typeof this.adapter.createPtySession === "function";
 
+      let newPty: PtySession | null = null;
+      let newSession: SandboxSession | null = null;
+      let bootOutput = "";
+
       if (usePty) {
-        const pty = await this.adapter.createPtySession!(targetState, {
+        newPty = await this.adapter.createPtySession!(targetState, {
           cols: cast.meta.cols,
           rows: cast.meta.rows,
         });
         if (epoch !== this.takeOverEpoch) {
-          pty.dispose();
+          newPty.dispose();
           return;
         }
-        this.ptySession = pty;
+        try {
+          const initial = await newPty.send("");
+          if (epoch !== this.takeOverEpoch) {
+            newPty.dispose();
+            return;
+          }
+          bootOutput = initial.output;
+        } catch (err) {
+          newPty.dispose();
+          throw err;
+        }
+        this.ptySession = newPty;
         this.session = null;
       } else {
-        const session = await this.adapter.createSession(targetState);
+        newSession = await this.adapter.createSession(targetState);
         if (epoch !== this.takeOverEpoch) {
-          session.dispose();
+          newSession.dispose();
           return;
         }
-        this.session = session;
+        this.session = newSession;
         this.ptySession = null;
       }
 
@@ -346,9 +387,6 @@ export class PlayerController {
       this.editor.setHistory(reconstructed.historyCommands);
       this.updateEditorPrompt();
 
-      this.mode = "LIVE_TAKEOVER";
-      this.loadingMessage = null;
-
       const label = overrideState
         ? `restored live session (${formatTimeShort(this.pausedAtSec)})`
         : reconstructed.checkpoint
@@ -360,13 +398,13 @@ export class PlayerController {
           `\x1b[2mOffline POSIX sandbox (bash, jq, awk, sed, grep, vi, less) · type 'exit' or click Return to Cast\x1b[0m\r\n`,
       );
       if (this.ptySession) {
-        const initial = await this.ptySession.send("");
-        if (epoch !== this.takeOverEpoch) return;
-        if (initial.output) this.sink.write(initial.output);
-        this.capture?.start(cast, this.pausedAtSec, initial.output);
+        if (bootOutput) this.sink.write(bootOutput);
+        this.capture?.start(cast, this.pausedAtSec, bootOutput);
       } else {
         this.editor.showPrompt();
       }
+      this.mode = "LIVE_TAKEOVER";
+      this.loadingMessage = null;
       this.sink.focus();
       this.emit();
     } catch (err) {

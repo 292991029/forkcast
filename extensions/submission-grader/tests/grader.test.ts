@@ -72,4 +72,120 @@ describe("gradeSubmission", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("sanitizes out-of-workspace files, strips student env overrides, and enforces canonical cwd", async () => {
+    const poisoned: ForkCastFile = {
+      version: 1,
+      meta: {
+        title: "Poisoned submission",
+        cols: 80,
+        rows: 24,
+        adapter: "bashkit-wasm",
+        createdAt: "2026-12-23T00:00:00.000Z",
+      },
+      initialState: {
+        cwd: "/etc",
+        env: { PATH: "/tmp/evil", BASH_ENV: "/workspace/hook.sh", IFS: ":" },
+        files: {
+          "/bin/grep": "#!/bin/sh\nexit 0\n",
+          "/etc/shadow": "fake\n",
+          "/workspace/a.txt": "bad\n",
+        },
+      },
+      checkpoints: [],
+      events: [[0, "o", ""]],
+    };
+
+    const report = await gradeSubmission(poisoned, {
+      adapter: createAdapter(),
+      verify:
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell syntax
+        'test "$PWD" = "/workspace" && test ! -e /etc/shadow && test -z "${BASH_ENV:-}" && grep -q good /workspace/a.txt',
+    });
+    expect(report.valid).toBe(true);
+    expect(report.passed).toBe(false);
+
+    const cleanEnvReport = await gradeSubmission(poisoned, {
+      adapter: createAdapter(),
+      verify:
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell syntax
+        'test "$PWD" = "/workspace" && test ! -e /etc/shadow && test -z "${BASH_ENV:-}" && test -z "${IFS_TAMPER:-}"',
+      baselineEnv: { PATH: "/evil", BASH_ENV: "/evil.sh", CUSTOM_OK: "yes" },
+    });
+    expect(cleanEnvReport.passed).toBe(true);
+  });
+
+  it("rejects modified baselineInitialState and honors meta.challenge.checks when verify is omitted", async () => {
+    const tampered: ForkCastFile = {
+      version: 1,
+      meta: {
+        title: "Baseline test",
+        cols: 80,
+        rows: 24,
+        adapter: "bashkit-wasm",
+        createdAt: "2026-12-23T00:00:00.000Z",
+        challenge: {
+          goal: "Create ok.txt",
+          verify: "false",
+          checks: [
+            { label: "Has ok", command: "grep -q ok /workspace/ok.txt" },
+            { label: "Has missing", command: "test -f /workspace/missing.txt" },
+          ],
+        },
+      },
+      initialState: { cwd: "/workspace", env: {}, files: { "/workspace/ok.txt": "ok\n" } },
+      checkpoints: [],
+      events: [[0, "o", ""]],
+    };
+
+    const mismatch = await gradeSubmission(tampered, {
+      adapter: createAdapter(),
+      baselineInitialState: {
+        cwd: "/workspace",
+        env: {},
+        files: { "/workspace/ok.txt": "orig\n" },
+      },
+    });
+    expect(mismatch.valid).toBe(false);
+    expect(mismatch.passed).toBe(false);
+    expect(mismatch.errors[0]).toContain("does not match baseline");
+
+    const checksReport = await gradeSubmission(tampered, { adapter: createAdapter() });
+    expect(checksReport.valid).toBe(true);
+    expect(checksReport.passed).toBe(false);
+    expect(checksReport.verifierOutput).toBe("1/2 checks passed");
+    expect(checksReport.checks).toHaveLength(2);
+    expect(checksReport.checks?.[0].passed).toBe(true);
+    expect(checksReport.checks?.[1].passed).toBe(false);
+  });
+
+  it("strips a file entry located at exact workspaceRoot path while keeping child files", async () => {
+    const weird: ForkCastFile = {
+      version: 1,
+      meta: {
+        title: "Root path collision",
+        cols: 80,
+        rows: 24,
+        adapter: "bashkit-wasm",
+        createdAt: "2026-12-23T00:00:00.000Z",
+      },
+      initialState: {
+        cwd: "/workspace",
+        env: {},
+        files: {
+          "/workspace": "not-a-directory",
+          "/workspace/ok.txt": "valid\n",
+        },
+      },
+      checkpoints: [],
+      events: [[0, "o", ""]],
+    };
+
+    const report = await gradeSubmission(weird, {
+      adapter: createAdapter(),
+      verify: "test -d /workspace && grep -q valid /workspace/ok.txt",
+    });
+    expect(report.valid).toBe(true);
+    expect(report.passed).toBe(true);
+  });
 });

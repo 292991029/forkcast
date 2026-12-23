@@ -89,6 +89,16 @@ describe("importAsciinemaV2", () => {
       [1.0, "o", "step2\r\n"],
     ]);
   });
+
+  it("handles huge finite header timestamps without throwing RangeError", () => {
+    const ndjson = [
+      JSON.stringify({ version: 2, width: 80, height: 24, timestamp: 1e20 }),
+      JSON.stringify([0.1, "o", "hi\r\n"]),
+    ].join("\n");
+    const cast = importAsciinemaV2(ndjson);
+    expect(validateCast(cast)).toMatchObject({ ok: true });
+    expect(Number.isNaN(Date.parse(cast.meta.createdAt))).toBe(false);
+  });
 });
 
 describe("forkcast CLI", () => {
@@ -298,6 +308,46 @@ describe("forkcast CLI", () => {
       );
       const redacted = JSON.parse(readFileSync(outPath, "utf8"));
       expect(redacted.initialState.env.TOKEN).not.toBe(fakeToken);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not consume adjacent flags as the value of --title", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forkcast-flags-"));
+    try {
+      const castPath = join(dir, "raw.cast");
+      const outPath = join(dir, "out.fcast.json");
+      writeFileSync(
+        castPath,
+        '{"version":2,"width":80,"height":24,"title":"Original Title"}\n[0.1,"o","ok\\r\\n"]\n',
+      );
+      execFileSync(
+        process.execPath,
+        [cliPath, "import-cast", castPath, "--title", "--redact", "-o", outPath],
+        { stdio: "pipe" },
+      );
+      const imported = JSON.parse(readFileSync(outPath, "utf8"));
+      expect(imported.meta.title).toBe("Original Title");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws a clear error when --workspace is missing its directory argument", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forkcast-ws-missing-"));
+    try {
+      const castPath = join(dir, "raw.cast");
+      writeFileSync(castPath, '{"version":2,"width":80,"height":24}\n[0.1,"o","ok\\r\\n"]\n');
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [cliPath, "import-cast", castPath, "--workspace", "--redact"],
+          {
+            stdio: "pipe",
+          },
+        ),
+      ).toThrow(/Missing directory path after --workspace/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

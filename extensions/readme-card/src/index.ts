@@ -112,13 +112,40 @@ interface Span {
   bold: boolean;
 }
 
+const ILLEGAL_XML_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+
 function escapeXml(value: string): string {
   return value
+    .replace(ILLEGAL_XML_CHARS_RE, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) =>
+    Math.max(0, Math.min(255, Number.isFinite(n) ? Math.round(n) : 0))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+
+function ansi256ToHex(index: number, palette: CardPalette): string {
+  const n = Math.max(0, Math.min(255, Math.floor(Number.isFinite(index) ? index : 0)));
+  if (n < 8) return palette.ansi[30 + n] ?? palette.text;
+  if (n < 16) return palette.ansi[90 + (n - 8)] ?? palette.text;
+  if (n < 232) {
+    const idx = n - 16;
+    const levels = [0, 95, 135, 175, 215, 255];
+    const r = levels[Math.floor(idx / 36)];
+    const g = levels[Math.floor((idx % 36) / 6)];
+    const b = levels[idx % 6];
+    return rgbToHex(r, g, b);
+  }
+  const gray = 8 + (n - 232) * 10;
+  return rgbToHex(gray, gray, gray);
 }
 
 function parseAnsiToLines(raw: string, palette: CardPalette): Span[][] {
@@ -167,8 +194,20 @@ function parseAnsiToLines(raw: string, palette: CardPalette): Span[][] {
       const params = raw.slice(i + 2, j);
       const finalByte = raw[j];
       if (finalByte === "m") {
-        const codes = params ? params.split(";").map((n) => Number(n || 0)) : [0];
-        for (const code of codes) {
+        const tokens = params ? params.split(";") : ["0"];
+        for (let k = 0; k < tokens.length; k += 1) {
+          const tok = tokens[k];
+          if (tok.includes(":")) {
+            const sub = tok.split(":").map((n) => Number(n || 0));
+            if (sub[0] === 38 && sub[1] === 5 && sub.length >= 3) {
+              currentColor = ansi256ToHex(sub[2], palette);
+            } else if (sub[0] === 38 && sub[1] === 2 && sub.length >= 5) {
+              const offset = sub.length >= 6 ? 3 : 2;
+              currentColor = rgbToHex(sub[offset], sub[offset + 1], sub[offset + 2]);
+            }
+            continue;
+          }
+          const code = Number(tok || 0);
           if (code === 0) {
             currentColor = null;
             bold = false;
@@ -178,12 +217,59 @@ function parseAnsiToLines(raw: string, palette: CardPalette): Span[][] {
             bold = false;
           } else if (code === 39) {
             currentColor = null;
+          } else if (code === 38) {
+            const mode = Number(tokens[k + 1] || 0);
+            if (mode === 5 && k + 2 < tokens.length) {
+              currentColor = ansi256ToHex(Number(tokens[k + 2] || 0), palette);
+              k += 2;
+            } else if (mode === 2 && k + 4 < tokens.length) {
+              currentColor = rgbToHex(
+                Number(tokens[k + 2] || 0),
+                Number(tokens[k + 3] || 0),
+                Number(tokens[k + 4] || 0),
+              );
+              k += 4;
+            }
+          } else if (code === 48) {
+            const mode = Number(tokens[k + 1] || 0);
+            if (mode === 5 && k + 2 < tokens.length) {
+              k += 2;
+            } else if (mode === 2 && k + 4 < tokens.length) {
+              k += 4;
+            }
           } else if (palette.ansi[code]) {
             currentColor = palette.ansi[code];
           }
         }
       }
       i = j + 1;
+      continue;
+    }
+    // Strip non-CSI ESC sequences (DCS/APC/PM/SOS, charset designations, single-char escapes)
+    if (ch === "\x1b") {
+      const next = raw[i + 1];
+      if (next === "P" || next === "_" || next === "^" || next === "X") {
+        let j = i + 2;
+        while (j < raw.length) {
+          if (raw[j] === "\x1b" && raw[j + 1] === "\\") {
+            j += 2;
+            break;
+          }
+          j += 1;
+        }
+        i = j;
+      } else if (
+        next === "O" ||
+        next === "N" ||
+        next === "(" ||
+        next === ")" ||
+        next === "*" ||
+        next === "+"
+      ) {
+        i += 3;
+      } else {
+        i += next === undefined ? 1 : 2;
+      }
       continue;
     }
     if (ch === "\r") {
@@ -251,8 +337,14 @@ export function renderCastCardSvg(cast: ForkCastFile, options: CardOptions = {})
   const themeName: CardThemeName =
     options.theme && PALETTES[options.theme] ? options.theme : "tokyo-night";
   const palette = PALETTES[themeName];
-  const width = Math.max(480, options.width ?? 820);
-  const maxLines = Math.max(4, options.maxLines ?? 14);
+  const width =
+    options.width !== undefined && Number.isFinite(options.width)
+      ? Math.max(480, Math.floor(options.width))
+      : 820;
+  const maxLines =
+    options.maxLines !== undefined && Number.isFinite(options.maxLines)
+      ? Math.max(4, Math.floor(options.maxLines))
+      : 14;
   const title = options.title ?? cast.meta.title;
   const ctaText = options.ctaText ?? "▶ Play & ⚡ Take Over";
 
@@ -334,10 +426,18 @@ ${lineElements}
 `;
 }
 
+function escapeMarkdownAlt(text: string): string {
+  return text.replace(/([\\[\]])/g, "\\$1").replace(/\r?\n/g, " ");
+}
+
+function escapeMarkdownUrl(url: string): string {
+  return url.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
 export function renderReadmeMarkdown(
   svgPath: string,
   targetUrl: string,
   altText = "ForkCast interactive terminal demo",
 ): string {
-  return `[![${altText}](${svgPath})](${targetUrl})`;
+  return `[![${escapeMarkdownAlt(altText)}](${escapeMarkdownUrl(svgPath)})](${escapeMarkdownUrl(targetUrl)})`;
 }

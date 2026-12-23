@@ -100,4 +100,47 @@ describe("LineEditor", () => {
     expect(out.join("")).toContain("logs.json");
     expect(out.join("")).toContain("logs.txt");
   });
+
+  it("handles surrogate-pair emoji cursor movement, backspace, delete, and non-CSI escapes", async () => {
+    const onSubmit = vi.fn();
+    const ed = new LineEditor({
+      write: () => {},
+      onSubmit,
+      onClear: () => {},
+    });
+    ed.showPrompt();
+
+    // Non-CSI OSC + charset escapes must be skipped cleanly
+    await ed.handleData("\x1b]0;title\x07\x1b(Ba😀b");
+    // Move left past 'b' and '😀', insert 'X' before '😀'
+    await ed.handleData("\x1b[D\x1b[DX");
+    // Move right past '😀', backspace removes entire emoji codepoint
+    await ed.handleData("\x1b[C\x7f");
+    // Delete removes 'b'
+    await ed.handleData("\x1b[3~");
+    await ed.handleData("\r");
+    expect(onSubmit).toHaveBeenCalledWith("aX");
+  });
+
+  it("ignores concurrent input while async tab completion is pending", async () => {
+    let resolveComplete!: (items: string[]) => void;
+    const onSubmit = vi.fn();
+    const ed = new LineEditor({
+      write: () => {},
+      onSubmit,
+      onClear: () => {},
+      onComplete: () =>
+        new Promise<string[]>((res) => {
+          resolveComplete = res;
+        }),
+    });
+    ed.showPrompt();
+    await ed.handleData("he");
+    const pendingTab = ed.handleData("\t");
+    await ed.handleData("IGNORED");
+    resolveComplete(["hello.txt"]);
+    await pendingTab;
+    await ed.handleData("\r");
+    expect(onSubmit).toHaveBeenCalledWith("hello.txt ");
+  });
 });

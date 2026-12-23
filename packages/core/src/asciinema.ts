@@ -139,9 +139,14 @@ export function importAsciinemaV2(
 
   const title = options.title?.trim() || header.title?.trim() || "Imported asciinema Recording";
 
-  const createdAt =
+  const MAX_DATE_MS = 8.64e15;
+  const timestampMs =
     typeof header.timestamp === "number" && Number.isFinite(header.timestamp)
-      ? new Date(header.timestamp * 1000).toISOString()
+      ? header.timestamp * 1000
+      : Number.NaN;
+  const createdAt =
+    Number.isFinite(timestampMs) && Math.abs(timestampMs) <= MAX_DATE_MS
+      ? new Date(timestampMs).toISOString()
       : new Date().toISOString();
 
   return {

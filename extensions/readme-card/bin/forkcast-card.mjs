@@ -23,7 +23,14 @@ if (!inputFile || inputFile === "-h" || inputFile === "--help") {
 const theme = getFlag(args, "--theme") ?? "tokyo-night";
 const url = getFlag(args, "--url") ?? "https://example.com/forkcast/";
 const maxLinesRaw = getFlag(args, "--max-lines");
-const maxLines = maxLinesRaw ? Number(maxLinesRaw) : undefined;
+let maxLines;
+if (maxLinesRaw !== undefined) {
+  maxLines = Number(maxLinesRaw);
+  if (!Number.isInteger(maxLines) || maxLines <= 0) {
+    console.error(`Invalid --max-lines value: "${maxLinesRaw}" (expected a positive integer).`);
+    process.exit(1);
+  }
+}
 const printMd = args.includes("--markdown");
 
 const raw = JSON.parse(readFileSync(resolve(inputFile), "utf8"));

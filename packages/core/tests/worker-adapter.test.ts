@@ -264,4 +264,138 @@ describe("WorkerBashkitAdapter", () => {
     await adapter.init();
     expect(configured).toEqual([{ wasmInput: "https://cdn.example.com/bashkit_wasm_bg.wasm" }]);
   });
+
+  it("resets worker and initPromise on worker.onerror so retries respawn cleanly", async () => {
+    let spawned = 0;
+    const workers: WorkerLike[] = [];
+    const adapter = new WorkerBashkitAdapter({
+      createWorker() {
+        spawned += 1;
+        const idx = spawned;
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(raw) {
+            const msg = raw as WorkerRequest;
+            if (idx === 1 && msg.type === "init") {
+              queueMicrotask(() => {
+                w.onerror?.({ message: "boom" } as ErrorEvent);
+              });
+              return;
+            }
+            queueMicrotask(() => {
+              w.onmessage?.({ data: { id: msg.id, ok: true } } as MessageEvent<WorkerResponse>);
+            });
+          },
+        };
+        workers.push(w);
+        return w;
+      },
+    });
+
+    // First init fails inside worker -> falls back cleanly (terminating broken worker)
+    await adapter.init();
+    expect(workers[0].terminate).toHaveBeenCalledTimes(1);
+    expect(adapter.isUsingFallback()).toBe(true);
+    adapter.dispose();
+  });
+
+  it("enforces explicit timeouts on sessionGetState, ptyReadWorkspace, and ptyVerifyCommand", async () => {
+    const adapter = new WorkerBashkitAdapter({
+      commandTimeoutMs: 25,
+      hardTimeoutBufferMs: 10,
+      createWorker() {
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(raw) {
+            const msg = raw as WorkerRequest;
+            if (
+              msg.type === "sessionGetState" ||
+              msg.type === "ptyReadWorkspace" ||
+              msg.type === "ptyVerifyCommand"
+            ) {
+              return; // hang deliberately
+            }
+            let value: unknown;
+            if (msg.type === "createSession") value = { handle: 1 };
+            else if (msg.type === "createPtySession")
+              value = { handle: 2, isAlternateScreen: false };
+            queueMicrotask(() => {
+              w.onmessage?.({
+                data: { id: msg.id, ok: true, value },
+              } as MessageEvent<WorkerResponse>);
+            });
+          },
+        };
+        return w;
+      },
+    });
+
+    const session = await adapter.createSession({ cwd: "/workspace", env: {}, files: {} });
+    await expect(session.getState()).rejects.toThrow(/timed out/i);
+
+    const pty = await adapter.createPtySession(
+      { cwd: "/workspace", env: {}, files: {} },
+      { cols: 80, rows: 24 },
+    );
+    await expect(pty.readWorkspace!()).rejects.toThrow(/timed out/i);
+    await expect(pty.verifyCommand!("true")).rejects.toThrow(/timed out/i);
+    adapter.dispose();
+  });
+
+  it("ignores late onerror from a terminated worker and restarts worker on ptyVerifyCommand timeout", async () => {
+    const workers: WorkerLike[] = [];
+    let workerSeq = 0;
+    const adapter = new WorkerBashkitAdapter({
+      commandTimeoutMs: 25,
+      hardTimeoutBufferMs: 10,
+      createWorker() {
+        workerSeq += 1;
+        const idx = workerSeq;
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(raw) {
+            const msg = raw as WorkerRequest;
+            if (msg.type === "ptyVerifyCommand" && idx === 1) {
+              return; // hang first worker
+            }
+            let value: unknown;
+            if (msg.type === "createPtySession") {
+              value = { handle: idx, isAlternateScreen: false };
+            } else if (msg.type === "ptyVerifyCommand") {
+              value = { passed: true, output: "ok", exitCode: 0 };
+            }
+            queueMicrotask(() => {
+              w.onmessage?.({
+                data: { id: msg.id, ok: true, value },
+              } as MessageEvent<WorkerResponse>);
+            });
+          },
+        };
+        workers.push(w);
+        return w;
+      },
+    });
+
+    const pty = await adapter.createPtySession(
+      { cwd: "/workspace", env: {}, files: {} },
+      { cols: 80, rows: 24 },
+    );
+    await expect(pty.verifyCommand!("hang")).rejects.toThrow(/timed out/i);
+    expect(workers).toHaveLength(2);
+    expect(workers[0].terminate).toHaveBeenCalledTimes(1);
+
+    // Late error from the dead worker must not kill the restarted active worker
+    workers[0].onerror?.({ message: "late crash from worker 1" } as ErrorEvent);
+    expect(workers[1].terminate).not.toHaveBeenCalled();
+
+    const recovered = await pty.verifyCommand!("true");
+    expect(recovered).toEqual({ passed: true, output: "ok", exitCode: 0 });
+    adapter.dispose();
+  });
 });

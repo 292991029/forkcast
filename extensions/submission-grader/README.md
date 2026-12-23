@@ -2,7 +2,7 @@
 
 Tamper-proof submission grader and interview/homework review CLI for **ForkCast** `.fcast` branches.
 
-Evaluates a candidate's or student's exported `.fcast` workspace inside an isolated `@everruns/bashkit-wasm` sandbox against an **authoritative `--verify` command** (overriding any `meta.challenge.verify` embedded inside the submission), summarizes changed files, flags whether a full-screen editor (`vi`/`less`) was used, and outputs a Markdown table or JSON report.
+Evaluates a candidate's or student's exported `.fcast` workspace inside an isolated `@everruns/bashkit-wasm` sandbox against an **authoritative `--verify` command** (overriding any `meta.challenge.verify` / `meta.challenge.checks` embedded inside the submission; when `--verify` is omitted, `meta.challenge.checks` are executed in isolated sessions if present). Before hydrating the verification sandbox, the grader keeps only files and directories under canonical `workspaceRoot` (`/workspace` by default, rejecting `/bin/*`, `/usr/*`, `/etc/*`, etc.), strips untrusted student `env` (never passing `PATH`/`BASH_ENV`/`ENV`/`IFS`/`PS4` overrides), and enforces canonical `cwd`. Programmatic callers may also supply `baselineInitialState` to verify unmodified starter fixtures.
 
 ## CLI Usage
 

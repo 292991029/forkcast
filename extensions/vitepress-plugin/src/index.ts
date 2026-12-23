@@ -46,7 +46,12 @@ function escapeAttr(value: string): string {
 }
 
 function escapeScriptJson(json: string): string {
-  return json.replace(/<\/script/gi, "<\\/script");
+  return json
+    .replace(/&/g, "\\u0026")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 export function parseForkCastFenceInfo(info: string): ParsedForkCastFence {
@@ -129,9 +134,9 @@ export function renderForkCastHtml(
 
   if (!src && body.length > 0) {
     const noscript = buildNoscriptSummary(body);
-    return `${scriptTag}<fork-cast${attrStr}><script type="application/json">${escapeScriptJson(body)}</script>${noscript}</fork-cast>\n`;
+    return `${scriptTag}<fork-cast${attrStr} v-pre><div hidden data-forkcast-json>${escapeScriptJson(body)}</div>${noscript}</fork-cast>\n`;
   }
-  return `${scriptTag}<fork-cast${attrStr}></fork-cast>\n`;
+  return `${scriptTag}<fork-cast${attrStr} v-pre></fork-cast>\n`;
 }
 
 export function forkcastMarkdownPlugin(

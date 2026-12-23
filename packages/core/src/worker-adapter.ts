@@ -21,10 +21,12 @@ export interface WorkerBashkitAdapterOptions extends BashkitAdapterOptions {
   createWorker?: () => WorkerLike;
   workerUrl?: string | URL;
   hardTimeoutBufferMs?: number;
+  initTimeoutMs?: number;
 }
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
 const DEFAULT_HARD_TIMEOUT_BUFFER_MS = 1500;
+const DEFAULT_INIT_TIMEOUT_MS = 30_000;
 
 type WorkerRequestPayload = WorkerRequest extends infer T
   ? T extends WorkerRequest
@@ -69,6 +71,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
   private readonly options: WorkerBashkitAdapterOptions;
   private readonly commandTimeoutMs: number;
   private readonly hardTimeoutMs: number;
+  private readonly initTimeoutMs: number;
   private fallback: BashkitWasmAdapter | null = null;
   private worker: WorkerLike | null = null;
   private workerBlobUrl: string | null = null;
@@ -82,6 +85,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
     this.commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
     this.hardTimeoutMs =
       this.commandTimeoutMs + (options.hardTimeoutBufferMs ?? DEFAULT_HARD_TIMEOUT_BUFFER_MS);
+    this.initTimeoutMs = options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS;
   }
 
   private getFallback(): BashkitWasmAdapter {
@@ -162,6 +166,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
 
   private attachWorker(worker: WorkerLike): WorkerLike {
     worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      if (this.worker !== worker) return;
       const msg = ev.data;
       const entry = this.pending.get(msg.id);
       if (!entry) return;
@@ -175,8 +180,19 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
       else entry.reject(new Error(msg.error));
     };
     worker.onerror = (ev: ErrorEvent) => {
+      if (this.worker !== worker) return;
       const err = new Error(ev.message || "Bashkit worker error.");
+      const deadWorker = this.worker;
+      this.revokeWorkerBlobUrl();
+      this.worker = null;
+      this.initialized = false;
+      this.initPromise = null;
       this.rejectAllPending(err);
+      try {
+        deadWorker?.terminate();
+      } catch {
+        // ignore terminate errors
+      }
     };
     return worker;
   }
@@ -191,6 +207,7 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
 
   private terminateWorker(): void {
     this.revokeWorkerBlobUrl();
+    this.initPromise = null;
     if (!this.worker) return;
     const old = this.worker;
     this.worker = null;
@@ -201,6 +218,10 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
     } catch {
       // ignore terminate errors
     }
+  }
+
+  dispose(): void {
+    this.terminateWorker();
   }
 
   private rpc<T>(
@@ -246,8 +267,11 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
     }
     if (!this.initialized) {
       try {
-        await this.rpc({ type: "configure", options: serializeOptions(this.options) });
-        await this.rpc({ type: "init" }, { onProgress });
+        await this.rpc(
+          { type: "configure", options: serializeOptions(this.options) },
+          { timeoutMs: this.initTimeoutMs },
+        );
+        await this.rpc({ type: "init" }, { onProgress, timeoutMs: this.initTimeoutMs });
         this.initialized = true;
         this.revokeWorkerBlobUrl();
       } catch {
@@ -343,9 +367,19 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
       },
       getState: async (): Promise<SandboxState> => {
         if (disposed) throw new Error("SandboxSession has already been disposed.");
-        const st = await this.rpc<SandboxState>({ type: "sessionGetState", handle });
-        lastState = cloneState(st);
-        return st;
+        try {
+          const st = await this.rpc<SandboxState>(
+            { type: "sessionGetState", handle },
+            { timeoutMs: this.hardTimeoutMs },
+          );
+          lastState = cloneState(st);
+          return st;
+        } catch (err) {
+          if (err instanceof Error && err.name === "WorkerTimeoutError") {
+            await restartSession().catch(() => {});
+          }
+          throw err;
+        }
       },
       listDir: async (path: string): Promise<string[]> => {
         if (disposed) throw new Error("SandboxSession has already been disposed.");
@@ -435,19 +469,39 @@ export class WorkerBashkitAdapter implements SandboxAdapter {
       },
       readWorkspace: async () => {
         if (disposed) throw new Error("PTY session has already been disposed.");
-        const snapshot = await this.rpc<{ files: Record<string, FileEntry>; dirs: string[] }>({
-          type: "ptyReadWorkspace",
-          handle,
-        });
-        // A hard timeout restarts the PTY at the last completed checkpoint.
-        Object.assign(baseState, structuredClone(snapshot), { cwd: currentCwd });
-        return snapshot;
+        try {
+          const snapshot = await this.rpc<{ files: Record<string, FileEntry>; dirs: string[] }>(
+            {
+              type: "ptyReadWorkspace",
+              handle,
+            },
+            { timeoutMs: this.hardTimeoutMs },
+          );
+          // A hard timeout restarts the PTY at the last completed checkpoint.
+          Object.assign(baseState, structuredClone(snapshot), { cwd: currentCwd });
+          return snapshot;
+        } catch (err) {
+          if (err instanceof Error && err.name === "WorkerTimeoutError") {
+            await restartPty().catch(() => {});
+          }
+          throw err;
+        }
       },
       verifyCommand: async (command: string): Promise<VerifyResult> => {
         if (disposed) {
           return { passed: false, output: "Session disposed.", exitCode: 1 };
         }
-        return this.rpc<VerifyResult>({ type: "ptyVerifyCommand", handle, command });
+        try {
+          return await this.rpc<VerifyResult>(
+            { type: "ptyVerifyCommand", handle, command },
+            { timeoutMs: this.hardTimeoutMs },
+          );
+        } catch (err) {
+          if (err instanceof Error && err.name === "WorkerTimeoutError") {
+            await restartPty().catch(() => {});
+          }
+          throw err;
+        }
       },
       dispose: (): void => {
         if (disposed) return;

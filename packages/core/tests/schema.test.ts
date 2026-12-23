@@ -283,4 +283,45 @@ describe("validateCast", () => {
     };
     expect(validateCast(tooManyChecks).ok).toBe(false);
   });
+
+  it("bounds event bytes, terminal dimensions, prototype keys, env names, and base64 syntax", () => {
+    const bigEvents = makeValidCast();
+    bigEvents.events.push([2.0, "o", "x".repeat(200)]);
+    const evRes = validateCast(bigEvents, { maxEventBytes: 100 });
+    expect(evRes.ok).toBe(false);
+    if (!evRes.ok) {
+      expect(evRes.errors.some((e) => e.includes("maxEventBytes"))).toBe(true);
+    }
+
+    const hugeDims = makeValidCast();
+    hugeDims.meta.cols = 1001;
+    hugeDims.meta.rows = 501;
+    const dimRes = validateCast(hugeDims);
+    expect(dimRes.ok).toBe(false);
+    if (!dimRes.ok) {
+      expect(dimRes.errors.some((e) => e.includes("meta.cols"))).toBe(true);
+      expect(dimRes.errors.some((e) => e.includes("meta.rows"))).toBe(true);
+    }
+
+    const protoObj = JSON.parse(
+      JSON.stringify(makeValidCast()).replace(
+        '"APP_ENV":"dev"',
+        '"__proto__":"evil","BAD=KEY":"1"',
+      ),
+    );
+    const protoRes = validateCast(protoObj);
+    expect(protoRes.ok).toBe(false);
+    if (!protoRes.ok) {
+      expect(protoRes.errors.some((e) => e.includes("__proto__"))).toBe(true);
+      expect(protoRes.errors.some((e) => e.includes("BAD=KEY"))).toBe(true);
+    }
+
+    const badBase64 = makeValidCast();
+    badBase64.initialState.files["/workspace/bad.bin"] = { encoding: "base64", data: "not!b64" };
+    const b64Res = validateCast(badBase64);
+    expect(b64Res.ok).toBe(false);
+    if (!b64Res.ok) {
+      expect(b64Res.errors.some((e) => e.includes("bad.bin"))).toBe(true);
+    }
+  });
 });

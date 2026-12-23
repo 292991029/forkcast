@@ -18,7 +18,7 @@ import { createExportPanel } from "./export-panel.js";
 const DEFAULT_PROMPT = "author@forkcast:{cwd}$ ";
 const DEFAULT_COLS = 84;
 const DEFAULT_ROWS = 22;
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 1024 * 1024;
 
 type RecordingMode = "command" | "pty";
 
@@ -109,7 +109,7 @@ export function createRecorderView(): HTMLElement {
           </select>
         </div>
         <div class="fc-file-list"></div>
-        <div class="muted" style="margin-top: 6px; font-size: 11px;">Tip: drag &amp; drop local files onto this panel (max 2 MiB each).</div>
+        <div class="muted" style="margin-top: 6px; font-size: 11px;">Tip: drag &amp; drop local files onto this panel (max 1 MiB each).</div>
         <div class="field" style="margin-top: 10px;">
           <label class="fc-editor-label"></label>
           <textarea class="textarea mono fc-file-editor" rows="8"></textarea>
@@ -227,7 +227,7 @@ export function createRecorderView(): HTMLElement {
     if (added > 0 || skipped > 0) {
       statusEl.textContent =
         skipped > 0
-          ? `Added ${added} file(s), skipped ${skipped} (>2 MiB)`
+          ? `Added ${added} file(s), skipped ${skipped} (>1 MiB)`
           : `Added ${added} file(s) to /workspace`;
       statusEl.classList.remove("recording");
     }
@@ -298,50 +298,60 @@ export function createRecorderView(): HTMLElement {
     renderFiles();
   });
 
-  const finalizeRecording = async () => {
-    if (!recorder) return;
+  let finalizing = false;
+
+  const finalizeRecording = async (fromQueue = false) => {
+    if (!recorder || finalizing) return;
+    finalizing = true;
     isRecording = false;
-    if (ptySession) {
-      if (ptyDirty || ptyStepCount === 0) {
-        try {
-          const ws = ptySession.readWorkspace
-            ? await ptySession.readWorkspace()
-            : { files: (await ptySession.readFiles?.()) ?? { ...files }, dirs: [] };
-          ptyStepCount += 1;
-          recorder.recordCommandComplete(
-            "",
-            0,
-            {
-              cwd: currentCwd,
-              env: {},
-              files: ws.files,
-              dirs: ws.dirs,
-            },
-            ptyStepCount === 1 ? "End of PTY session" : `PTY step ${ptyStepCount}`,
-          );
-          ptyDirty = false;
-        } catch {
-          // ignore readWorkspace errors on teardown
+    try {
+      if (ptySession) {
+        if (!fromQueue) {
+          await ptyQueue;
         }
+        if (ptySession && (ptyDirty || ptyStepCount === 0)) {
+          try {
+            const ws = ptySession.readWorkspace
+              ? await ptySession.readWorkspace()
+              : { files: (await ptySession.readFiles?.()) ?? { ...files }, dirs: [] };
+            ptyStepCount += 1;
+            recorder.recordCommandComplete(
+              "",
+              0,
+              {
+                cwd: currentCwd,
+                env: {},
+                files: ws.files,
+                dirs: ws.dirs,
+              },
+              ptyStepCount === 1 ? "End of PTY session" : `PTY step ${ptyStepCount}`,
+            );
+            ptyDirty = false;
+          } catch {
+            // ignore readWorkspace errors on teardown
+          }
+        }
+        ptySession?.dispose();
+        ptySession = null;
+        ptyQueue = Promise.resolve();
       }
-      ptySession.dispose();
-      ptySession = null;
-      ptyQueue = Promise.resolve();
+      session?.dispose();
+      session = null;
+
+      const cast = recorder.finalize();
+      recorder = null;
+
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      addFileBtn.disabled = false;
+      modeSelect.disabled = false;
+      statusEl.textContent = "Recorded";
+      statusEl.classList.remove("recording");
+      renderFiles();
+      renderPreview(cast);
+    } finally {
+      finalizing = false;
     }
-    session?.dispose();
-    session = null;
-
-    const cast = recorder.finalize();
-    recorder = null;
-
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    addFileBtn.disabled = false;
-    modeSelect.disabled = false;
-    statusEl.textContent = "Recorded";
-    statusEl.classList.remove("recording");
-    renderFiles();
-    renderPreview(cast);
   };
 
   const ensureTerminal = () => {
@@ -394,7 +404,7 @@ export function createRecorderView(): HTMLElement {
               }
             }
             if (out.exited) {
-              await finalizeRecording();
+              await finalizeRecording(true);
             }
           })
           .catch(() => {});

@@ -95,7 +95,11 @@ function reportSecrets(cast, failOnSecrets) {
 
 function getFlagValue(args, flag) {
   const idx = args.indexOf(flag);
-  if (idx >= 0 && idx + 1 < args.length) return args[idx + 1];
+  if (idx >= 0 && idx + 1 < args.length) {
+    const val = args[idx + 1];
+    if (val.startsWith("--") || val === "-o" || val === "-h") return undefined;
+    return val;
+  }
   return undefined;
 }
 
@@ -181,6 +185,9 @@ try {
     const outFile = outputPath(args, castFile, /\.cast$/i, ".fcast.json");
     const title = getFlagValue(args, "--title");
     const workspaceDir = getFlagValue(args, "--workspace");
+    if (args.includes("--workspace") && !workspaceDir) {
+      throw new Error("Missing directory path after --workspace.");
+    }
     const redactMode = args.includes("--redact");
     const failOnSecrets = args.includes("--fail-on-secrets");
     const ndjson = readFileSync(resolve(castFile), "utf8");

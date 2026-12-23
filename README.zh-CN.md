@@ -60,7 +60,7 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 - **控制栏 `🔗` 分享按钮**：复制包含当前时间点与接管状态的直达链接（如 `?demo=script-debug&t=9.5&takeover=1`）。
 
 ### ② Live Recorder（实时录制、导入 `.cast` 与打开已有 `.fcast`）
-1. 在左侧上传文件 / 文件夹（支持直接拖拽本地文件到面板，单文件上限 2 MiB）或编辑初始 `/workspace` 文件与标题。
+1. 在左侧上传文件 / 文件夹（支持直接拖拽本地文件到面板，单文件上限 1 MiB）或编辑初始 `/workspace` 文件与标题。
 2. 点击 **`● Start Recording`**，在终端里敲完演示命令（Command 与 Full PTY 双模式都会在回车 / `Ctrl+C`/`D` / 退出全屏时自动记录检查点）。
 3. 点击 **`■ Stop & Preview`**，立刻试播、试接管，并在下方 Export 面板下载 `.fcast.json` / `.html` 或复制嵌入代码。
 4. 已有 `asciinema` v2 录像？点 **`↑ Import .cast`** 挂载初始 `/workspace` 并升级为可接管版。想修改已有 `.fcast` 的标题、解说词、`challenge` 或脱敏密钥？点 **`↑ Open .fcast`** 直接编辑并重新导出。
@@ -88,7 +88,7 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 </fork-cast>
 ```
 
-> Studio 下方的 **Export & Embed** 面板支持切换两种代码、检测并一键脱敏密钥（**Auto-Redact Secrets**）、提示 `localhost` / `file://` 导出地址风险，以及二次编辑元数据与每步 `caption`。首屏核心包 `forkcast-player.js` + `core-runtime` 合计约 **98.5 KB gzip**（`< 100 KB gzip`）；初始回放不下载 WASM，仅在开启 `allow-export-submission` 或接管时按需加载对应模块，且同页多个实例共享同一个默认 Worker 适配器。
+> Studio 下方的 **Export & Embed** 面板支持切换两种代码、检测并一键脱敏密钥（**Auto-Redact Secrets**）、提示 `localhost` / `file://` 导出地址风险，以及二次编辑元数据与每步 `caption`。首屏核心包 `forkcast-player.js` + `core-runtime` 合计约 **98.5 KB gzip**（`< 100 KB gzip`）；初始回放不下载 WASM，仅在开启 `allow-export-submission` 或接管时按需加载对应模块，且每个 `<fork-cast>` 实例持有独立的默认 Worker 适配器（卸载时自动销毁，避免超时重启影响同页其他实例）。
 
 ### `<fork-cast>` 属性与事件速查
 
@@ -102,6 +102,7 @@ Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on th
 | `auto-takeover` | `"true"` / `"false"` | `"false"` | 加载后直接进入接管模式 |
 | `prefetch` | `"viewport"` | — | 进入视口空闲时静默预热 WASM |
 | `allow-export-submission` | `"true"` / `"false"` | `"false"` | 启用轻量分支录制与 **`↓ Export Submission`** 按钮，导出可直接交给 `forkcast-grade` 的提交包 |
+| `persist-session` | `"true"` / `"false"` | `"true"` | 默认将独立嵌入版的实时会话快照暂存在 `sessionStorage`；传入 `"false"`、开启 `allow-export-submission` 或 Studio 分支捕获时自动禁用 |
 
 - **Studio URL 直达参数**：`?demo=<id>&t=<秒数>&takeover=1`
 - **自定义事件**：

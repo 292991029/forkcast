@@ -36,10 +36,15 @@ function base64UrlToBytes(input: string): Uint8Array {
 async function compressDeflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   const stream = new CompressionStream("deflate-raw");
   const writer = stream.writable.getWriter();
-  await writer.write(new Uint8Array(bytes));
-  await writer.close();
-  const buffer = await new Response(stream.readable).arrayBuffer();
-  return new Uint8Array(buffer);
+  const writePromise = writer.write(new Uint8Array(bytes)).then(() => writer.close());
+  const readPromise = new Response(stream.readable).arrayBuffer();
+  try {
+    const [, buffer] = await Promise.all([writePromise, readPromise]);
+    return new Uint8Array(buffer);
+  } catch (err) {
+    await writePromise.catch(() => {});
+    throw err;
+  }
 }
 
 async function decompressDeflateRaw(bytes: Uint8Array, maxBytes: number): Promise<Uint8Array> {
