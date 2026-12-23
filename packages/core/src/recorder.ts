@@ -192,7 +192,8 @@ export async function compileScriptToCast(
       const charDelta = 1 / Math.max(5, cps);
       for (let c = 0; c < step.command.length; c++) {
         virtualTime += charDelta;
-        recorder.recordOutput(step.command[c]);
+        const ch = step.command[c];
+        recorder.recordOutput(ch === "\n" ? "\r\n" : ch);
       }
 
       virtualTime += 0.14;

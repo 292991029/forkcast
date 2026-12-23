@@ -27,5 +27,12 @@ describe("standalone embed bundle", () => {
     const entrySource = readFileSync(entryPath, "utf8");
     expect(entrySource).toMatch(/import\s*\(/);
     expect(entrySource).not.toMatch(/bashkit_wasm_bg\.wasm/);
+
+    // Ensure lazy bashkit chunk uses relative URL resolution (no leading "/assets/...")
+    const jsChunks = allFiles.filter((f) => f.endsWith(".js"));
+    for (const chunk of jsChunks) {
+      const src = readFileSync(chunk, "utf8");
+      expect(src).not.toContain('new URL("/assets/');
+    }
   });
 });

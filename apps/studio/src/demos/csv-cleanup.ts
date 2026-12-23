@@ -1,0 +1,65 @@
+import type { FlagshipDemoMeta } from "./jq-triage.js";
+
+const RAW_SALES_CSV = [
+  "date,region,product,amount",
+  "2026-12-01,  north ,Widget Pro,120.50",
+  "2026-12-01,NORTH,Widget Pro,120.50",
+  "2026-12-02,south,Gadget Lite,N/A",
+  "2026-12-02,South,Gadget Lite,49.00",
+  "2026-12-03, west ,Widget Pro,120.50",
+  "2026-12-03,EAST,Sensor Kit,85.00",
+  "2026-12-04,north,Sensor Kit,85.00",
+  "2026-12-04,west,Gadget Lite,49.00",
+  "2026-12-05,east,Widget Pro,120.50",
+  "2026-12-05,SOUTH,Sensor Kit,85.00",
+].join("\n") + "\n";
+
+export const csvCleanupDemo: FlagshipDemoMeta = {
+  id: "csv-cleanup",
+  badge: "sed · awk · sort",
+  shortTitle: "Messy CSV Cleanup",
+  castUrl: "./demos/csv-cleanup.fcast.json",
+  summary:
+    "Normalize inconsistent casing, drop malformed rows, deduplicate records, and roll up revenue per region. Take over mid-pipeline to inspect clean.csv.",
+  suggestions: [
+    "cat /workspace/clean.csv",
+    "awk -F, 'NR>1 {c[$3]++} END {for (k in c) print k, c[k]}' clean.csv",
+    "grep -i widget raw-sales.csv",
+  ],
+  spec: {
+    title: "Messy CSV Cleanup Pipeline (sed + awk + uniq)",
+    description: "Clean and aggregate /workspace/raw-sales.csv",
+    cols: 84,
+    rows: 22,
+    prompt: "data@forkcast:{cwd}$ ",
+    initialState: {
+      cwd: "/workspace",
+      env: { LC_ALL: "C" },
+      files: {
+        "/workspace/raw-sales.csv": RAW_SALES_CSV,
+      },
+    },
+    steps: [
+      {
+        command: "cat raw-sales.csv",
+        label: "Inspect raw CSV",
+        pauseAfterSec: 0.7,
+      },
+      {
+        command: "grep -v ',N/A$' raw-sales.csv | sed 's/ *, */,/g' | tr 'A-Z' 'a-z' > normalized.csv && cat normalized.csv",
+        label: "Drop N/A and normalize",
+        pauseAfterSec: 0.8,
+      },
+      {
+        command: "(head -n 1 normalized.csv; tail -n +2 normalized.csv | sort -u) > clean.csv && wc -l raw-sales.csv clean.csv",
+        label: "Deduplicate records",
+        pauseAfterSec: 0.8,
+      },
+      {
+        command: "awk -F, 'NR>1 {sum[$2]+=$4} END {for (r in sum) printf \"%-6s $%.2f\\n\", r, sum[r]}' clean.csv | sort",
+        label: "Revenue by region",
+        pauseAfterSec: 0.8,
+      },
+    ],
+  },
+};
