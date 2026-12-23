@@ -1,0 +1,17 @@
+{
+  "name": "forkcast",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@forkcast/core && npm run build --workspace=@forkcast/player && npm run build --workspace=@forkcast/studio",
+    "test": "npm test --workspace=@forkcast/core && npm test --workspace=@forkcast/player",
+    "typecheck": "npm run typecheck --workspace=@forkcast/core && npm run typecheck --workspace=@forkcast/player && npm run typecheck --workspace=@forkcast/studio",
+    "dev": "npm run dev --workspace=@forkcast/studio"
+  }
+}
