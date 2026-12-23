@@ -11,7 +11,7 @@
 ## 1. 本地启动与分支练习
 
 ```powershell
-cd "d:\agy develop\forkcast"
+cd "forkcast"
 npm install   # 首次运行
 npm run build # 首次运行时先生成 core、player 的入口及类型声明
 npm run dev
