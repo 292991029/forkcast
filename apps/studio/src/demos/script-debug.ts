@@ -6,10 +6,10 @@ set -euo pipefail
 # Bug: looks for *.log inside /workspace/app instead of /workspace/logs
 # and counts empty lines as errors.
 TARGET_DIR="/workspace/app"
-echo "Scanning \$TARGET_DIR..."
-find "\$TARGET_DIR" -name "*.log" | while read -r file; do
-  count=\$(grep -c "" "\$file" || true)
-  echo "\$file: \$count errors"
+echo "Scanning $TARGET_DIR..."
+find "$TARGET_DIR" -name "*.log" | while read -r file; do
+  count=$(grep -c "" "$file" || true)
+  echo "$file: $count errors"
 done
 `;
 
@@ -17,10 +17,10 @@ const FIXED_SCRIPT = `#!/usr/bin/env bash
 set -euo pipefail
 
 TARGET_DIR="/workspace/logs"
-echo "Scanning \$TARGET_DIR..."
-for file in "\$TARGET_DIR"/*.log; do
-  count=\$(grep -c "ERROR" "\$file" || true)
-  echo "\$file: \$count errors"
+echo "Scanning $TARGET_DIR..."
+for file in "$TARGET_DIR"/*.log; do
+  count=$(grep -c "ERROR" "$file" || true)
+  echo "$file: $count errors"
 done
 `;
 
@@ -42,9 +42,15 @@ export const scriptDebugDemo: FlagshipDemoMeta = {
     cols: 84,
     rows: 22,
     prompt: "dev@forkcast:{cwd}$ ",
+    suggestions: [
+      "vi /workspace/scan.sh",
+      "grep -rn ERROR /workspace/logs",
+      "bash /workspace/scan.sh",
+    ],
     challenge: {
       goal: "Fix /workspace/scan.sh so it reports exactly 'auth.log: 2 errors' and 'worker.log: 0 errors'",
-      verify: "bash /workspace/scan.sh | grep -q 'auth.log: 2 errors' && bash /workspace/scan.sh | grep -q 'worker.log: 0 errors'",
+      verify:
+        "bash /workspace/scan.sh | grep -q 'auth.log: 2 errors' && bash /workspace/scan.sh | grep -q 'worker.log: 0 errors'",
       hint: "Point TARGET_DIR to /workspace/logs and grep for ERROR",
     },
     initialState: {
@@ -52,7 +58,8 @@ export const scriptDebugDemo: FlagshipDemoMeta = {
       env: { EDITOR_HINT: "use cat/sed in WASM" },
       files: {
         "/workspace/scan.sh": BROKEN_SCRIPT,
-        "/workspace/logs/auth.log": "INFO boot complete\nERROR invalid token\nINFO retry ok\nERROR expired key\n",
+        "/workspace/logs/auth.log":
+          "INFO boot complete\nERROR invalid token\nINFO retry ok\nERROR expired key\n",
         "/workspace/logs/worker.log": "INFO queue ready\nWARN slow job 800ms\nINFO done\n",
       },
     },

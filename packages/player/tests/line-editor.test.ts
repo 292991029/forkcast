@@ -84,9 +84,7 @@ describe("LineEditor", () => {
       onSubmit,
       onClear: () => {},
       onComplete: async (prefix) =>
-        ["logs.json", "logs.txt", "readme.md"].filter((x) =>
-          x.startsWith(prefix)
-        ),
+        ["logs.json", "logs.txt", "readme.md"].filter((x) => x.startsWith(prefix)),
     });
     ed.setPrompt("$ ");
     ed.showPrompt();

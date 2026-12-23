@@ -9,9 +9,7 @@ function copyEmbedPlugin() {
       const src = resolve(__dirname, "../../packages/player/dist/embed");
       const dest = resolve(__dirname, "dist/embed");
       if (!existsSync(src)) {
-        throw new Error(
-          `Missing embed bundle at ${src}. Run build for @forkcast/player first.`
-        );
+        throw new Error(`Missing embed bundle at ${src}. Run build for @forkcast/player first.`);
       }
       mkdirSync(dest, { recursive: true });
       cpSync(src, dest, { recursive: true });
@@ -21,6 +19,9 @@ function copyEmbedPlugin() {
 
 export default defineConfig({
   base: process.env.VITE_BASE_PATH ?? "./",
+  worker: {
+    format: "es",
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

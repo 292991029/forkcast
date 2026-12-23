@@ -1,5 +1,7 @@
+import { type ForkCastFile, validateCast } from "@forkcast/core";
 import type { ForkCastElement } from "@forkcast/player";
 import { FLAGSHIP_DEMOS, type FlagshipDemoMeta } from "../demos/index.js";
+import { createBranchPanel } from "./branch-panel.js";
 
 export function createShowcaseView(): HTMLElement {
   const root = document.createElement("section");
@@ -9,43 +11,30 @@ export function createShowcaseView(): HTMLElement {
   const initialTimeParam = params.get("t");
   const initialTakeOver = params.get("takeover") === "1" || params.get("takeover") === "true";
 
-  let activeDemo: FlagshipDemoMeta =
-    FLAGSHIP_DEMOS.find((d) => d.id === initialDemoId) ?? FLAGSHIP_DEMOS[0];
+  const initialDemo = FLAGSHIP_DEMOS.find((d) => d.id === initialDemoId) ?? FLAGSHIP_DEMOS[0];
+  let activeDemo: FlagshipDemoMeta | null = null;
 
   root.innerHTML = `
     <div class="hero">
-      <h1>Terminal replays you can <span>pause &amp; take over</span>.</h1>
+      <h1>Pause a replay. <span>Make your own branch.</span></h1>
       <p>
-        Watch lightweight recordings like <code>asciinema</code> with zero upfront WASM cost.
-        Click <strong>⚡ Take Over</strong> at any frame to drop straight into an in-browser
-        WebAssembly Bash sandbox hydrated with that exact moment&rsquo;s files, directory, and env.
+        Choose a frame, click <strong>⚡ Take Over</strong> and try a command. Your branch starts there.
       </p>
     </div>
 
     <div class="demo-tabs"></div>
 
     <div class="player-slot"></div>
-
-    <div class="suggestions-bar">
-      <span class="suggestions-label">One-click Take Over &amp; Run:</span>
-      <div class="row fc-chips"></div>
-    </div>
   `;
 
   const tabsEl = root.querySelector<HTMLElement>(".demo-tabs")!;
   const playerSlot = root.querySelector<HTMLElement>(".player-slot")!;
-  const chipsEl = root.querySelector<HTMLElement>(".fc-chips")!;
 
   const player = document.createElement("fork-cast") as ForkCastElement;
   player.setAttribute("theme", "tokyo-night");
-  if (initialTimeParam !== null && Number.isFinite(Number(initialTimeParam))) {
-    player.setAttribute("start-at", initialTimeParam);
-  }
-  if (initialTakeOver) {
-    player.setAttribute("auto-takeover", "true");
-  }
   player.addEventListener("forkcast-share", (ev) => {
     ev.preventDefault();
+    if (!activeDemo) return;
     const detail = (ev as CustomEvent<{ timeSec: number; takeover: boolean }>).detail;
     const shareUrl = new URL(window.location.href);
     shareUrl.searchParams.set("demo", activeDemo.id);
@@ -54,58 +43,109 @@ export function createShowcaseView(): HTMLElement {
     else shareUrl.searchParams.delete("takeover");
     void navigator.clipboard?.writeText(shareUrl.toString()).catch(() => {});
   });
-  playerSlot.appendChild(player);
+  const sources = new Map<string, ForkCastFile>();
+  const sourceKey = (title: string, created: string) => JSON.stringify([title, created]);
+  let sequence = 0;
+  const panel = createBranchPanel(
+    player,
+    (cast, mode, at = 0) => {
+      const end = Math.max(cast.events.at(-1)?.[0] ?? 0, cast.checkpoints.at(-1)?.timeSec ?? 0);
+      if (!show(cast, null, mode === "resume" ? end : at)) return;
+      if (mode === "resume") void player.takeOver();
+      if (mode === "replay") player.play();
+    },
+    async (cast) => {
+      const b = cast.meta.branch;
+      if (!b) return;
+      const request = ++sequence;
+      const demo = FLAGSHIP_DEMOS.find((item) => item.spec.title === b.parentTitle);
+      let source = sources.get(sourceKey(b.parentTitle, b.parentCreatedAt));
+      try {
+        source ??= await panel.findParent(b.parentTitle, b.parentCreatedAt);
+      } catch (error) {
+        if (request === sequence) panel.note(`Unable to read parent. ${String(error)}`, true);
+        return;
+      }
+      if (request !== sequence) return;
+      if (source) show(source, demo ?? null, b.parentTimeSec);
+      else if (demo) void renderDemo(demo, b.parentTimeSec, false, b.parentCreatedAt);
+      else
+        panel.note(
+          "Parent not on this device. Open its .fcast file first. This branch is self-contained.",
+          true,
+        );
+    },
+  );
+  playerSlot.append(panel.root, player);
 
-  let isFirstRender = true;
-  const renderDemo = (demo: FlagshipDemoMeta) => {
+  function show(cast: ForkCastFile, demo: FlagshipDemoMeta | null, time?: number) {
+    if (!player.canLeaveTakeover()) return false;
+    sequence++;
     activeDemo = demo;
-    if (!isFirstRender) {
-      player.removeAttribute("start-at");
-      player.removeAttribute("auto-takeover");
-    }
-    isFirstRender = false;
-    player.setAttribute("src", demo.castUrl);
+    sources.set(sourceKey(cast.meta.title, cast.meta.createdAt), cast);
+    player.toggleAttribute("hide-share", !demo);
+    if (time !== undefined && Number.isFinite(time)) player.setAttribute("start-at", String(time));
+    else player.removeAttribute("start-at");
+    player.load(cast);
+    panel.loaded(cast, !demo);
 
     tabsEl.querySelectorAll<HTMLButtonElement>(".demo-card").forEach((card) => {
-      card.classList.toggle("active", card.dataset.demoId === demo.id);
+      card.classList.toggle("active", card.dataset.demoId === demo?.id);
     });
+    return true;
+  }
 
-    chipsEl.innerHTML = "";
-    for (const cmd of demo.suggestions) {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip";
-      chip.textContent = cmd;
-      chip.title = "Take over in live WASM PTY and run this command";
-      chip.addEventListener("click", async () => {
-        const orig = chip.textContent;
-        chip.disabled = true;
-        chip.textContent = `Running: ${orig}`;
-        try {
-          await player.runInTakeOver(cmd);
-        } finally {
-          chip.disabled = false;
-          chip.textContent = orig;
-        }
-      });
-      chipsEl.appendChild(chip);
+  async function renderDemo(
+    demo: FlagshipDemoMeta,
+    time?: number,
+    takeOver = false,
+    createdAt?: string,
+  ) {
+    if (demo === activeDemo && time === undefined) return;
+    const request = ++sequence;
+    try {
+      const result = await fetch(demo.castUrl);
+      if (!result.ok) throw new Error(`HTTP ${result.status}`);
+      const checked = validateCast(await result.json());
+      if (!checked.ok) throw new Error(checked.errors[0]);
+      if (request !== sequence) return;
+      if (createdAt && checked.cast.meta.createdAt !== createdAt) {
+        panel.note(
+          "The original version of this demo is unavailable. The branch still works.",
+          true,
+        );
+        return;
+      }
+      if (show(checked.cast, demo, time) && takeOver) void player.takeOver();
+    } catch (error) {
+      if (request === sequence) panel.note(`Unable to load the demo. ${String(error)}`, true);
     }
-  };
+  }
 
   for (const demo of FLAGSHIP_DEMOS) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "demo-card";
     card.dataset.demoId = demo.id;
-    card.innerHTML = `
-      <div class="demo-card-badge">${demo.badge}</div>
-      <div class="demo-card-title">${demo.shortTitle}</div>
-      <div class="demo-card-desc">${demo.summary}</div>
-    `;
+    const badge = document.createElement("div");
+    badge.className = "demo-card-badge";
+    badge.textContent = demo.badge;
+    const title = document.createElement("div");
+    title.className = "demo-card-title";
+    title.textContent = demo.shortTitle;
+    const desc = document.createElement("div");
+    desc.className = "demo-card-desc";
+    desc.textContent = demo.summary;
+    card.title = demo.summary;
+    card.append(badge, title, desc);
     card.addEventListener("click", () => renderDemo(demo));
     tabsEl.appendChild(card);
   }
 
-  renderDemo(activeDemo);
+  void renderDemo(
+    initialDemo,
+    initialTimeParam === null ? undefined : Number(initialTimeParam),
+    initialTakeOver,
+  );
   return root;
 }

@@ -167,8 +167,6 @@ describe("reconstructStateAt", () => {
       "/workspace/empty",
       "/workspace/seed-dir",
     ]);
-    expect(reconstructStateAt(withDirs, 5.5).state.dirs).toEqual([
-      "/workspace/empty",
-    ]);
+    expect(reconstructStateAt(withDirs, 5.5).state.dirs).toEqual(["/workspace/empty"]);
   });
 });

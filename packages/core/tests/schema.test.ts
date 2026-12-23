@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateCast, type ForkCastFile } from "../src/schema.js";
+import { type ForkCastFile, validateCast } from "../src/schema.js";
 
 function makeValidCast(): ForkCastFile {
   return {
@@ -125,6 +125,75 @@ describe("validateCast", () => {
     if (!res.ok) {
       expect(res.errors.some((e) => e.includes("meta.challenge.goal"))).toBe(true);
       expect(res.errors.some((e) => e.includes("meta.challenge.verify"))).toBe(true);
+    }
+  });
+
+  it("rejects parent-traversal paths and NUL bytes", () => {
+    const bad = makeValidCast();
+    bad.initialState.files["/workspace/../etc/passwd"] = "nope";
+    bad.initialState.files["/workspace/a\0b"] = "nope";
+    bad.checkpoints[0].cwd = "/workspace/../tmp";
+    const res = validateCast(bad);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes("../etc/passwd"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("NUL"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("checkpoints[0].cwd"))).toBe(true);
+    }
+  });
+
+  it("rejects invalid meta.createdAt", () => {
+    const bad = makeValidCast();
+    bad.meta.createdAt = "not-a-date";
+    const res = validateCast(bad);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes("meta.createdAt"))).toBe(true);
+    }
+  });
+
+  it("enforces resource limits via optional limits override", () => {
+    const cast = makeValidCast();
+    cast.initialState.files["/workspace/b.txt"] = "1234567890";
+    cast.checkpoints[0].fsDiff.set["/workspace/c.txt"] = "1234567890";
+    cast.events.push([2.0, "o", "more"]);
+
+    const res = validateCast(cast, {
+      maxFiles: 2,
+      maxFileBytes: 8,
+      maxTotalBytes: 15,
+      maxCheckpoints: 0,
+      maxEvents: 4,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes("maxFiles"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("maxFileBytes"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("maxTotalBytes"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("maxCheckpoints"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("maxEvents"))).toBe(true);
+    }
+  });
+
+  it("validates optional meta.suggestions when present", () => {
+    const good = makeValidCast();
+    good.meta.suggestions = ["ls -la", "cat hello.txt"];
+    expect(validateCast(good).ok).toBe(true);
+
+    const bad = makeValidCast();
+    bad.meta.suggestions = ["", "valid"];
+    const res = validateCast(bad);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes("meta.suggestions[0]"))).toBe(true);
+    }
+
+    const tooMany = makeValidCast();
+    tooMany.meta.suggestions = Array.from({ length: 21 }, (_, i) => `cmd ${i}`);
+    const resMany = validateCast(tooMany);
+    expect(resMany.ok).toBe(false);
+    if (!resMany.ok) {
+      expect(resMany.errors.some((e) => e.includes("meta.suggestions"))).toBe(true);
     }
   });
 });

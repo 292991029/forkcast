@@ -1,9 +1,11 @@
 # ForkCast Design Document
 
 **Date:** 2026-12-23  
-**Status:** Approved  
+**Status:** Superseded by `docs/spec/` (Historical MVP Design)  
 **Project Directory:** `d:\agy develop\forkcast`  
 **License:** MIT *(agent call)*
+
+> **Note:** This historical MVP design document is superseded by the canonical specifications in [`docs/spec/fcast-v1.md`](../../spec/fcast-v1.md), [`docs/spec/architecture.md`](../../spec/architecture.md), and [`docs/spec/engineering-standards.md`](../../spec/engineering-standards.md).
 
 ---
 

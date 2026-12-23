@@ -2,6 +2,9 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "./",
+  worker: {
+    format: "es",
+  },
   build: {
     outDir: "dist/embed",
     emptyOutDir: true,
@@ -9,11 +12,14 @@ export default defineConfig({
     assetsInlineLimit: 0,
     minify: "esbuild",
     rollupOptions: {
-      input: "src/embed.ts",
+      input: {
+        "forkcast-player": "src/embed.ts",
+        "bashkit-worker": "../core/src/bashkit-worker.ts",
+      },
       preserveEntrySignatures: "exports-only",
       output: {
         format: "es",
-        entryFileNames: "forkcast-player.js",
+        entryFileNames: "[name].js",
         chunkFileNames: "chunks/[name]-[hash].js",
         assetFileNames: "assets/[name]-[hash][extname]",
       },

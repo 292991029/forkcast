@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForkCastFile, SandboxAdapter, SandboxState } from "@forkcast/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayerController, type TerminalSink } from "../src/controller.js";
 
 function makeCast(): ForkCastFile {
@@ -86,7 +86,13 @@ function makeMockAdapter() {
         execute: vi.fn(async (cmd: string) => {
           if (cmd.startsWith("rm -rf /workspace/*")) {
             lastFiles = {};
-            return { stdout: "", stderr: "", exitCode: 0, cwd: initialState.cwd, env: initialState.env };
+            return {
+              stdout: "",
+              stderr: "",
+              exitCode: 0,
+              cwd: initialState.cwd,
+              env: initialState.env,
+            };
           }
           if (cmd === "ls") {
             return {
@@ -97,9 +103,18 @@ function makeMockAdapter() {
               env: initialState.env,
             };
           }
-          return { stdout: `ran:${cmd}\n`, stderr: "", exitCode: 0, cwd: initialState.cwd, env: initialState.env };
+          return {
+            stdout: `ran:${cmd}\n`,
+            stderr: "",
+            exitCode: 0,
+            cwd: initialState.cwd,
+            env: initialState.env,
+          };
         }),
-        getState: vi.fn(async () => ({ ...initialState, files: structuredClone(lastFiles) as SandboxState["files"] })),
+        getState: vi.fn(async () => ({
+          ...initialState,
+          files: structuredClone(lastFiles) as SandboxState["files"],
+        })),
         listDir: vi.fn(async () => ["app.txt", "init.txt"]),
         dispose: vi.fn(),
       };
@@ -346,5 +361,134 @@ describe("PlayerController", () => {
 
     await ctrl.resetFrame();
     expect(ctrl.state.challengeStatus).toBe("idle");
+  });
+
+  it("serializes concurrent PTY handleTerminalInput() calls strictly in FIFO order", async () => {
+    const sink = makeMockSink();
+    const order: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const adapter: SandboxAdapter = {
+      id: "pty-queue",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn((data: string) => {
+          order.push(`start:${data}`);
+          if (data === "") {
+            order.push(`end:${data}`);
+            return Promise.resolve({ output: "$ ", exited: false });
+          }
+          return new Promise((resolve) => {
+            resolvers.push(() => {
+              order.push(`end:${data}`);
+              resolve({ output: `[${data}]`, exited: false });
+            });
+          });
+        }),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        dispose: vi.fn(),
+      })),
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    await ctrl.takeOver();
+
+    const p1 = ctrl.handleTerminalInput("first");
+    const p2 = ctrl.handleTerminalInput("second");
+    await Promise.resolve();
+    expect(order).toEqual(["start:", "end:", "start:first"]);
+
+    resolvers.shift()?.();
+    await p1;
+    await Promise.resolve();
+    expect(order).toEqual(["start:", "end:", "start:first", "end:first", "start:second"]);
+
+    resolvers.shift()?.();
+    await p2;
+    expect(order).toEqual([
+      "start:",
+      "end:",
+      "start:first",
+      "end:first",
+      "start:second",
+      "end:second",
+    ]);
+  });
+
+  it("exits alternate screen before resetFrame() and returnToCast()", async () => {
+    const writes: string[] = [];
+    const sink: TerminalSink = {
+      write: (d) => writes.push(d),
+      reset: () => writes.push("<RESET>"),
+      clear: () => writes.push("<CLEAR>"),
+      focus: () => {},
+    };
+    const adapter: SandboxAdapter = {
+      id: "pty-alt",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn(async () => ({ output: "", exited: false })),
+        resize: vi.fn(),
+        isAlternateScreen: () => true,
+        dispose: vi.fn(),
+      })),
+    };
+
+    const ctrl = new PlayerController(sink, adapter, () => {});
+    ctrl.load(makeCast());
+    await ctrl.takeOver();
+
+    writes.length = 0;
+    await ctrl.resetFrame();
+    expect(writes[0]).toBe("\x1b[?1049l\x1b[0m");
+    expect(writes.some((w) => w.includes("Reset to checkpoint state"))).toBe(true);
+
+    writes.length = 0;
+    ctrl.returnToCast();
+    expect(writes[0]).toBe("\x1b[?1049l\x1b[0m");
+    expect(writes[1]).toBe("<RESET>");
+  });
+
+  it("tracks activeCheckpointIndex during replay seek() and syncs PTY cwd", async () => {
+    const sink = makeMockSink();
+    const adapter: SandboxAdapter = {
+      id: "pty-cwd",
+      init: vi.fn(async () => {}),
+      createSession: vi.fn(),
+      createPtySession: vi.fn(async () => ({
+        send: vi.fn(async (data: string) => ({
+          output: "",
+          exited: false,
+          cwd: data.includes("cd /workspace/sub") ? "/workspace/sub" : "/workspace",
+        })),
+        resize: vi.fn(),
+        isAlternateScreen: () => false,
+        dispose: vi.fn(),
+      })),
+    };
+
+    const snapshots: string[] = [];
+    const ctrl = new PlayerController(sink, adapter, (snap) => {
+      snapshots.push(snap.cwd);
+    });
+    ctrl.load(makeCast());
+    expect(ctrl.state.activeCheckpointIndex).toBe(-1);
+
+    ctrl.seek(2.5);
+    expect(ctrl.state.activeCheckpointIndex).toBe(0);
+    ctrl.seek(5);
+    expect(ctrl.state.activeCheckpointIndex).toBe(1);
+
+    await ctrl.takeOver();
+    expect(ctrl.state.cwd).toBe("/workspace/sub");
+
+    ctrl.seek(0);
+    await ctrl.takeOver();
+    await ctrl.handleTerminalInput("cd /workspace/sub\r");
+    expect(ctrl.state.cwd).toBe("/workspace/sub");
+    expect(snapshots).toContain("/workspace/sub");
   });
 });

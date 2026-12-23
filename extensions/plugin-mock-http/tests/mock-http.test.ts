@@ -19,7 +19,12 @@ describe("createMockHttpPlugin", () => {
             {
               method: "GET",
               path: "/orders",
-              body: { items: [{ id: "o1", status: "paid" }, { id: "o2", status: "pending" }] },
+              body: {
+                items: [
+                  { id: "o1", status: "paid" },
+                  { id: "o2", status: "pending" },
+                ],
+              },
             },
             {
               method: "GET",
@@ -52,10 +57,14 @@ describe("createMockHttpPlugin", () => {
       expect(pipe.exitCode).toBe(0);
       expect(pipe.stdout.trim()).toBe("2");
 
-      const param = await session.execute("curl -s 'https://api.demo/orders/42?expand=items' | jq -r '.id+\":\"+.filter'");
+      const param = await session.execute(
+        "curl -s 'https://api.demo/orders/42?expand=items' | jq -r '.id+\":\"+.filter'",
+      );
       expect(param.stdout.trim()).toBe("42:items");
 
-      const post = await session.execute(`curl -si -X POST -d '{"sku":"A1"}' https://api.demo/orders`);
+      const post = await session.execute(
+        `curl -si -X POST -d '{"sku":"A1"}' https://api.demo/orders`,
+      );
       expect(post.stdout).toContain("HTTP/1.1 201 Created");
       expect(post.stdout).toContain('"sku": "A1"');
 
@@ -72,7 +81,10 @@ describe("createMockHttpPlugin", () => {
       session.dispose();
     }
 
-    const pty = await adapter.createPtySession({ cwd: "/workspace", env: {}, files: {} }, { cols: 80, rows: 20 });
+    const pty = await adapter.createPtySession(
+      { cwd: "/workspace", env: {}, files: {} },
+      { cols: 80, rows: 20 },
+    );
     try {
       const out = await pty.send("curl -s https://api.demo/orders/99\r");
       expect(out.output).toContain('"id": "99"');

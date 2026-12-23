@@ -31,6 +31,7 @@ export interface PtySession {
   resize(cols: number, rows: number): void;
   isAlternateScreen(): boolean;
   readFiles?(): Promise<Record<string, FileEntry>>;
+  readWorkspace?(): Promise<{ files: Record<string, FileEntry>; dirs: string[] }>;
   verifyCommand?(command: string): Promise<VerifyResult>;
   dispose(): void;
 }
@@ -61,10 +62,16 @@ export interface SandboxAdapter {
 3. **Idempotent `dispose()`**: Calling `dispose()` more than once MUST be a safe no-op and release underlying WASM handles (`free()`).
 4. **Non-Intrusive Challenge Verification**: `PtySession.verifyCommand()` inspects a snapshot clone of the live workspace inside a fresh command runner (`Bash`) without disrupting the interactive PTY shell or alternate screen.
 5. **Binary-Safe Base64 Encoding**: `bytesToBase64()` MUST chunk byte arrays (e.g., `0x8000` bytes per chunk) to avoid call-stack overflow and quadratic string concatenation on large binary files.
+6. **OSC 7 Live `cwd` Sync**: `BashkitWasmAdapter.createPtySession()` sets a default `PS1` emitting OSC 7 (`\x1b]7;file://localhost\w\x07$ `) when `env.PS1` is unset, strips the sequence before returning terminal bytes, and reports normalized `cwd` on `PtyOutput`.
+7. **Dedicated Web Worker Isolation (`WorkerBashkitAdapter`)**: Default browser adapter runs `BashkitWasmAdapter` inside `bashkit-worker.js` over typed `postMessage` RPC (zero `SharedArrayBuffer` / `COOP` / `COEP`). On hard timeout (`commandTimeoutMs + hardTimeoutBufferMs`), it calls `worker.terminate()`, respawns a fresh worker, and re-hydrates from the last committed `SandboxState`. If `Worker` is unavailable (Node/jsdom) or blocked cross-origin, it transparently falls back to in-thread `BashkitWasmAdapter`.
 
 ---
 
 ## 3. Player State Machine (`PlayerController`)
+
+Studio Showcase opts into `setTakeoverCapture` before loading the cast. The controller forwards PTY output and serialized workspace snapshots to the Studio branch panel. The panel owns local persistence, import, export and recovery. Neither the core nor the standalone player accesses local draft storage. Recording keeps terminal dimensions fixed for v1 playback. The Worker saves a restart point after each completed workspace read.
+
+Studio keeps a live append-only timeline with cumulative validation. IndexedDB holds small draft summaries, immutable initial states, and ordered event/checkpoint segments. A read-write transaction checks the prior revision, appends the unsaved suffix, and updates the summary. Only the transaction completion event confirms a save. The library lists summaries on page load and validates the full recording on demand. Old localStorage entries are removed after a successful migration when autosave is enabled.
 
 ```mermaid
 stateDiagram-v2
@@ -98,3 +105,9 @@ stateDiagram-v2
 - **Shadow DOM Isolation**: All terminal and control-bar styles (`xterm.css` + `PLAYER_STYLES`) live inside the component's open ShadowRoot. Theme customization uses `--fc-*` CSS custom properties and the `theme` attribute (`tokyo-night`, `catppuccin`, `dracula`).
 - **Prefetch Triggers**: Hover (`pointerenter`) and keyboard `focus` on Take Over buttons invoke `adapter.prefetch?.()` to warm the WASM download ahead of click.
 - **Poster Frame**: `poster="auto"` (default) synchronously renders the first checkpoint (or up to 2s) in `IDLE` mode without initializing WASM; clicking Play rewinds to `0:00`.
+- **Deep-Link & Display Attributes**:
+  - `start-at="<sec>"`: opens directly at the specified timestamp with the poster overlay hidden.
+  - `auto-takeover="true"`: immediately enters `LIVE_TAKEOVER` once loaded.
+  - `hide-suggestions`: suppresses the built-in `meta.suggestions` command chip bar.
+- **Custom Events**: `forkcast-share` (cancelable, composed) fires when clicking the share button with `{ detail: { timeSec, takeover } }`. If not prevented, `<fork-cast>` copies a `?t=...` URL to the clipboard.
+- **Workspace File Drawer & Responsive Fit**: Displays `/workspace` files with diff badges (`+` / `~` / `-`), refreshing on checkpoint/live changes with sequence-number race protection. During `LIVE_TAKEOVER`, `@xterm/addon-fit` + `ResizeObserver` adapt terminal dimensions (clamped to `>= 40×12`) and restore `cast.meta.cols × cast.meta.rows` on return to replay.

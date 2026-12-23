@@ -1,26 +1,23 @@
 import {
-  CastClock,
-  fileEntriesEqual,
-  formatPrompt,
-  normalizeNewlines,
-  reconstructStateAt,
   type CastChallenge,
+  CastClock,
   type Checkpoint,
   type FileEntry,
   type ForkCastFile,
+  fileEntriesEqual,
+  findCheckpointAt,
+  formatPrompt,
+  normalizeNewlines,
   type PtySession,
+  reconstructStateAt,
   type SandboxAdapter,
   type SandboxSession,
   type VerifyResult,
+  type WorkspaceCapture,
 } from "@forkcast/core";
 import { LineEditor } from "./line-editor.js";
 
-export type PlayerMode =
-  | "IDLE"
-  | "PLAYING"
-  | "PAUSED"
-  | "LOADING_SANDBOX"
-  | "LIVE_TAKEOVER";
+export type PlayerMode = "IDLE" | "PLAYING" | "PAUSED" | "LOADING_SANDBOX" | "LIVE_TAKEOVER";
 
 export type FileChangeKind = "unchanged" | "added" | "modified" | "deleted";
 
@@ -54,6 +51,7 @@ export interface PlayerSnapshot {
   challenge: CastChallenge | null;
   challengeStatus: ChallengeStatus;
   challengeMessage: string | null;
+  suggestions: string[];
 }
 
 export interface TerminalSink {
@@ -61,6 +59,17 @@ export interface TerminalSink {
   reset(): void;
   clear(): void;
   focus(): void;
+}
+
+/** Opt-in hooks for Studio. Regular embeds never store a reader's terminal. */
+export interface TakeoverCapture {
+  start(parent: ForkCastFile, at: number, prompt: string): void;
+  output(chunk: string, alternateScreen: boolean): void;
+  checkpoint(snapshot: WorkspaceCapture): void;
+  review?(passed: boolean): void;
+  error(message: string): void;
+  canLeave(pending: boolean): boolean;
+  end(): void;
 }
 
 function formatTimeShort(sec: number): string {
@@ -90,6 +99,8 @@ export class PlayerController {
   private speed = 1;
   private takeOverEpoch = 0;
   private posterRendered = false;
+  private ptySendQueue: Promise<void> = Promise.resolve();
+  private pendingInputs = 0;
   private liveBaseFiles: Record<string, FileEntry> = {};
   private liveFileCount = 0;
   private challengeStatus: ChallengeStatus = "idle";
@@ -98,7 +109,8 @@ export class PlayerController {
   constructor(
     sink: TerminalSink,
     adapter: SandboxAdapter,
-    onStateChange: (snapshot: PlayerSnapshot) => void
+    onStateChange: (snapshot: PlayerSnapshot) => void,
+    private readonly capture?: TakeoverCapture,
   ) {
     this.sink = sink;
     this.adapter = adapter;
@@ -113,8 +125,12 @@ export class PlayerController {
 
   get state(): PlayerSnapshot {
     const currentTime = this.clock ? this.clock.currentTime : 0;
+    const isLive = this.mode === "LIVE_TAKEOVER";
+    const replayCp = this.cast && !isLive ? findCheckpointAt(this.cast, currentTime) : null;
     const replayFileCount = this.cast
-      ? Object.keys(reconstructStateAt(this.cast, this.mode === "LIVE_TAKEOVER" ? this.pausedAtSec : currentTime).state.files).length
+      ? Object.keys(
+          reconstructStateAt(this.cast, isLive ? this.pausedAtSec : currentTime).state.files,
+        ).length
       : 0;
     return {
       mode: this.mode,
@@ -123,15 +139,16 @@ export class PlayerController {
       speed: this.speed,
       loadingMessage: this.loadingMessage,
       errorMessage: this.errorMessage,
-      activeCheckpoint: this.activeCheckpoint,
-      activeCheckpointIndex: this.activeCheckpointIndex,
+      activeCheckpoint: isLive ? this.activeCheckpoint : (replayCp?.checkpoint ?? null),
+      activeCheckpointIndex: isLive ? this.activeCheckpointIndex : (replayCp?.index ?? -1),
       cwd: this.currentCwd,
       isPtyMode: this.ptySession !== null,
       hasPoster: this.posterRendered && this.mode === "IDLE",
-      fileCount: this.mode === "LIVE_TAKEOVER" ? this.liveFileCount : replayFileCount,
+      fileCount: isLive ? this.liveFileCount : replayFileCount,
       challenge: this.cast?.meta.challenge ?? null,
       challengeStatus: this.challengeStatus,
       challengeMessage: this.challengeMessage,
+      suggestions: this.cast?.meta.suggestions ?? [],
     };
   }
 
@@ -175,7 +192,11 @@ export class PlayerController {
     });
     this.clock.setSpeed(this.speed);
 
-    if (options.startAtSec !== undefined && options.startAtSec !== null && Number.isFinite(options.startAtSec)) {
+    if (
+      options.startAtSec !== undefined &&
+      options.startAtSec !== null &&
+      Number.isFinite(options.startAtSec)
+    ) {
       const target = Math.max(0, Math.min(this.clock.duration, options.startAtSec));
       this.clock.replayTo(target);
       this.pausedAtSec = target;
@@ -185,7 +206,7 @@ export class PlayerController {
       if (posterOpt !== undefined && posterOpt !== null) {
         const target =
           posterOpt === "auto"
-            ? cast.checkpoints[0]?.timeSec ?? Math.min(this.clock.duration, 2)
+            ? (cast.checkpoints[0]?.timeSec ?? Math.min(this.clock.duration, 2))
             : Math.max(0, Math.min(this.clock.duration, posterOpt));
         if (target > 0) {
           this.posterRendered = true;
@@ -229,6 +250,7 @@ export class PlayerController {
     if (!this.clock || !this.cast) return;
     if (this.mode === "LIVE_TAKEOVER") {
       this.returnToCast();
+      if (this.mode === "LIVE_TAKEOVER") return;
     }
     this.posterRendered = false;
     this.errorMessage = null;
@@ -314,16 +336,17 @@ export class PlayerController {
       this.loadingMessage = null;
 
       const label = reconstructed.checkpoint
-        ? `forked at ${formatTimeShort(this.pausedAtSec)} (${reconstructed.checkpoint.command})`
+        ? `forked at ${formatTimeShort(this.pausedAtSec)} (${reconstructed.checkpoint.command || reconstructed.checkpoint.id})`
         : `forked at initial state (${formatTimeShort(this.pausedAtSec)})`;
       const modeTag = this.ptySession ? "Live WASM PTY" : "Live WASM Sandbox";
       this.sink.write(
-        `\r\n\x1b[36m── ${modeTag} · ${label} (type 'exit' or click Return to Cast) ──\x1b[0m\r\n`
+        `\r\n\x1b[36m── ${modeTag} · ${label} (type 'exit' or click Return to Cast) ──\x1b[0m\r\n`,
       );
       if (this.ptySession) {
         const initial = await this.ptySession.send("");
         if (epoch !== this.takeOverEpoch) return;
         if (initial.output) this.sink.write(initial.output);
+        this.capture?.start(cast, this.pausedAtSec, initial.output);
       } else {
         this.editor.showPrompt();
       }
@@ -333,8 +356,7 @@ export class PlayerController {
       if (epoch !== this.takeOverEpoch) return;
       this.mode = "PAUSED";
       this.loadingMessage = null;
-      this.errorMessage =
-        err instanceof Error ? err.message : "Failed to initialize WASM sandbox.";
+      this.errorMessage = err instanceof Error ? err.message : "Failed to initialize WASM sandbox.";
       this.emit();
     }
   }
@@ -351,8 +373,10 @@ export class PlayerController {
 
   async resetFrame(): Promise<void> {
     if (!this.cast || this.mode !== "LIVE_TAKEOVER") return;
+    if (!this.canLeaveTakeover()) return;
     const epoch = ++this.takeOverEpoch;
     const cast = this.cast;
+    const wasAltScreen = this.ptySession?.isAlternateScreen() ?? false;
     this.disposeSession();
     const reconstructed = reconstructStateAt(cast, this.pausedAtSec);
     try {
@@ -383,13 +407,17 @@ export class PlayerController {
       this.challengeMessage = null;
       this.editor.setHistory(reconstructed.historyCommands);
       this.updateEditorPrompt();
+      if (wasAltScreen) {
+        this.sink.write("\x1b[?1049l\x1b[0m");
+      }
       this.sink.write(
-        `\r\n\x1b[33m── Reset to checkpoint state (${formatTimeShort(this.pausedAtSec)}) ──\x1b[0m\r\n`
+        `\r\n\x1b[33m── Reset to checkpoint state (${formatTimeShort(this.pausedAtSec)}) ──\x1b[0m\r\n`,
       );
       if (this.ptySession) {
         const initial = await this.ptySession.send("");
         if (epoch !== this.takeOverEpoch) return;
         if (initial.output) this.sink.write(initial.output);
+        this.capture?.start(cast, this.pausedAtSec, initial.output);
       } else {
         this.editor.showPrompt();
       }
@@ -397,17 +425,22 @@ export class PlayerController {
       this.emit();
     } catch (err) {
       if (epoch !== this.takeOverEpoch) return;
-      this.errorMessage =
-        err instanceof Error ? err.message : "Failed to reset sandbox frame.";
+      this.errorMessage = err instanceof Error ? err.message : "Failed to reset sandbox frame.";
       this.emit();
     }
+  }
+
+  canLeaveTakeover(): boolean {
+    return this.capture?.canLeave(this.pendingInputs !== 0) ?? true;
   }
 
   returnToCast(): void {
     if (!this.clock || !this.cast) return;
     if (this.mode !== "LIVE_TAKEOVER" && this.mode !== "LOADING_SANDBOX") return;
+    if (!this.canLeaveTakeover()) return;
 
     this.takeOverEpoch += 1;
+    const wasAltScreen = this.ptySession?.isAlternateScreen() ?? false;
     this.disposeSession();
     this.loadingMessage = null;
     this.activeCheckpoint = null;
@@ -415,6 +448,9 @@ export class PlayerController {
     this.challengeStatus = "idle";
     this.challengeMessage = null;
     this.mode = "PAUSED";
+    if (wasAltScreen) {
+      this.sink.write("\x1b[?1049l\x1b[0m");
+    }
     this.clock.replayTo(this.pausedAtSec);
     this.emit();
   }
@@ -450,7 +486,7 @@ export class PlayerController {
     }
 
     const allPaths = Array.from(
-      new Set([...Object.keys(baseFiles), ...Object.keys(currentFiles)])
+      new Set([...Object.keys(baseFiles), ...Object.keys(currentFiles)]),
     ).sort();
 
     return allPaths.map((path) => {
@@ -477,6 +513,9 @@ export class PlayerController {
       if ((this.mode as PlayerMode) !== "LIVE_TAKEOVER") return null;
     }
 
+    const epoch = this.takeOverEpoch;
+    await this.ptySendQueue;
+    if (this.takeOverEpoch !== epoch) return null;
     this.challengeStatus = "checking";
     this.challengeMessage = "Checking solution…";
     this.emit();
@@ -503,7 +542,9 @@ export class PlayerController {
       };
     }
 
+    if (this.takeOverEpoch !== epoch || this.challengeStatus !== "checking") return null;
     this.challengeStatus = result.passed ? "passed" : "failed";
+    this.capture?.review?.(result.passed);
     this.challengeMessage = result.passed
       ? result.output || "Challenge solved!"
       : result.output || "Not quite yet — keep exploring and try again.";
@@ -515,15 +556,51 @@ export class PlayerController {
     if (this.mode !== "LIVE_TAKEOVER") return;
     if (this.ptySession) {
       const epoch = this.takeOverEpoch;
-      const out = await this.ptySession.send(data);
-      if (epoch !== this.takeOverEpoch) return;
-      if (out.output) {
-        this.sink.write(out.output);
-      }
-      if (out.exited) {
-        this.returnToCast();
-      }
-      return;
+      const pty = this.ptySession;
+      this.pendingInputs++;
+      const run = this.ptySendQueue
+        .then(async () => {
+          if (epoch !== this.takeOverEpoch || this.ptySession !== pty) return;
+          const wasAlternate = pty.isAlternateScreen();
+          const out = await pty.send(data);
+          if (epoch !== this.takeOverEpoch) return;
+          if (out.output) {
+            this.sink.write(out.output);
+          }
+          if (out.cwd && out.cwd !== this.currentCwd) {
+            this.currentCwd = out.cwd;
+            this.emit();
+          }
+          if (this.capture && pty.readWorkspace) {
+            const alternate = pty.isAlternateScreen();
+            this.capture.output(out.output, alternate);
+            if (/[\r\n\x03\x04]/.test(data) || (wasAlternate && !alternate) || out.exited) {
+              const workspace = await pty.readWorkspace();
+              if (epoch !== this.takeOverEpoch) return;
+              this.liveFileCount = Object.keys(workspace.files).length;
+              this.challengeStatus = "idle";
+              this.challengeMessage = null;
+              this.capture.checkpoint({ ...workspace, cwd: this.currentCwd });
+              this.emit();
+            }
+          }
+          return out.exited;
+        })
+        .catch((err) => {
+          if (epoch === this.takeOverEpoch) {
+            this.capture?.error(err instanceof Error ? err.message : String(err));
+          }
+          if (!this.capture) throw err;
+          return false;
+        })
+        .then((exited) => {
+          if (epoch === this.takeOverEpoch) {
+            this.pendingInputs--;
+            if (exited) this.returnToCast();
+          }
+        });
+      this.ptySendQueue = run.catch(() => {});
+      return run;
     }
     await this.editor.handleData(data);
   }
@@ -541,8 +618,11 @@ export class PlayerController {
       this.session = null;
     }
     if (this.ptySession) {
+      this.capture?.end();
+      this.pendingInputs = 0;
       this.ptySession.dispose();
       this.ptySession = null;
+      this.ptySendQueue = Promise.resolve();
     }
   }
 
@@ -583,7 +663,7 @@ export class PlayerController {
         "ForkCast Live WASM Sandbox (powered by @everruns/bashkit-wasm)\r\n" +
           "  Built-ins: clear, history, help, exit (returns to replay)\r\n" +
           "  POSIX tools: jq, awk, sed, grep, find, sort, uniq, cut, tr, head, tail, cat, ls, ...\r\n" +
-          "  Tip: Full-screen TUIs (vim, less, top) are disabled in lightweight mode.\r\n"
+          "  Tip: Full-screen TUIs (vim, less, top) are disabled in lightweight mode.\r\n",
       );
       this.editor.showPrompt();
       return;
@@ -616,9 +696,7 @@ export class PlayerController {
     const lookupDir = dirPart ? dirPart : this.currentCwd;
 
     const entries = await this.session.listDir(lookupDir);
-    return entries
-      .filter((name) => name.startsWith(basePart))
-      .map((name) => `${dirPart}${name}`);
+    return entries.filter((name) => name.startsWith(basePart)).map((name) => `${dirPart}${name}`);
   }
 
   private emit(): void {

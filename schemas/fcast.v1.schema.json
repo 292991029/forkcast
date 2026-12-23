@@ -133,6 +133,26 @@
         },
         "challenge": {
           "$ref": "#/$defs/challenge"
+        },
+        "branch": {
+          "type": "object",
+          "required": ["parentTitle", "parentCreatedAt", "parentTimeSec", "capture"],
+          "properties": {
+            "parentTitle": { "type": "string", "pattern": "\\S" },
+            "parentCreatedAt": { "type": "string", "format": "date-time" },
+            "parentTimeSec": { "type": "number", "minimum": 0 },
+            "parentCheckpointId": { "type": "string", "pattern": "\\S" },
+            "capture": { "const": "pty-output" }
+          }
+        },
+        "suggestions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
         }
       }
     },

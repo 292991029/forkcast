@@ -49,13 +49,13 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
         <div class="muted">${cast.checkpoints.length} checkpoints · ${cast.events.length} events · ${compactKb} KB compact JSON</div>
       </div>
       <div class="row">
-        <button type="button" class="btn primary fc-dl-btn">↓ Download ${filename}</button>
+        <button type="button" class="btn primary fc-dl-btn"></button>
       </div>
     </div>
 
     <div class="field">
       <label>Embed Script URL</label>
-      <input type="text" class="input mono fc-script-url" value="${scriptUrl}" />
+      <input type="text" class="input mono fc-script-url" />
     </div>
 
     <div class="row" style="margin-bottom: 10px;">
@@ -83,6 +83,9 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
   const dlBtn = panel.querySelector<HTMLButtonElement>(".fc-dl-btn")!;
   const cpSummaryEl = panel.querySelector<HTMLElement>(".fc-cp-summary")!;
   const rawJsonEl = panel.querySelector<HTMLElement>(".fc-raw-json")!;
+
+  dlBtn.textContent = `↓ Download ${filename}`;
+  scriptUrlInput.value = scriptUrl;
 
   const renderSnippet = () => {
     const cleanUrl = scriptUrl.trim() || defaultEmbedScriptUrl();
@@ -128,7 +131,7 @@ export function createExportPanel(cast: ForkCastFile): HTMLElement {
     mode = "inline";
     renderSnippet();
   });
-  dlBtn.addEventListener("click", () => triggerDownload(filename, prettyJson + "\n"));
+  dlBtn.addEventListener("click", () => triggerDownload(filename, `${prettyJson}\n`));
   copyBtn.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(snippetEl.textContent ?? "");

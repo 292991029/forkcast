@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ForkCastFile } from "@forkcast/core";
@@ -10,7 +10,7 @@ function sampleCast(): ForkCastFile {
   return {
     version: 1,
     meta: {
-      title: "Demo <API> & \"Logs\"",
+      title: 'Demo <API> & "Logs"',
       cols: 80,
       rows: 24,
       adapter: "bashkit-wasm",
@@ -31,7 +31,7 @@ function sampleCast(): ForkCastFile {
     ],
     events: [
       [0, "o", "\x1b[36mops@fc:/workspace$ \x1b[0mecho '<tag>&\"val\"'\r\n"],
-      [1, "o", "\x1b[32m<tag>&\"val\"\x1b[0m\r\n"],
+      [1, "o", '\x1b[32m<tag>&"val"\x1b[0m\r\n'],
       [1, "c", "cp-1"],
     ],
   };
@@ -69,6 +69,35 @@ describe("renderCastCardSvg", () => {
       );
       expect(out).toContain("CARD: wrote");
       expect(readFileSync(svgPath, "utf8")).toContain("<svg");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("appends .svg to unfamiliar filenames and refuses aliases of the input", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fc-card-paths-"));
+    try {
+      const data = JSON.stringify(sampleCast());
+      const input = join(dir, "demo.fcast");
+      writeFileSync(input, data);
+      const cli = resolve(process.cwd(), "bin/forkcast-card.mjs");
+      execFileSync(process.execPath, [cli, input]);
+      expect(readFileSync(`${input}.svg`, "utf8")).toContain("<svg");
+      const aliases = [input, "./demo.fcast"];
+      const alias = join(dir, "alias.svg");
+      try {
+        linkSync(input, alias);
+        aliases.push(alias);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EPERM" && code !== "EXDEV") throw err;
+      }
+      for (const target of aliases) {
+        expect(() =>
+          execFileSync(process.execPath, [cli, input, "-o", target], { cwd: dir, stdio: "pipe" }),
+        ).toThrow(/refusing to overwrite/i);
+        expect(readFileSync(input, "utf8")).toBe(data);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

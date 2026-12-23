@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
   importAsciinemaV2,
   validateCast,
 } from "../dist/index.js";
+import { outputPath, writeOutput } from "./output.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -51,7 +52,7 @@ try {
     }
     const { cast } = res;
     console.log(
-      `VALID: "${cast.meta.title}" (${cast.checkpoints.length} checkpoints, ${cast.events.length} events, adapter=${cast.meta.adapter})`
+      `VALID: "${cast.meta.title}" (${cast.checkpoints.length} checkpoints, ${cast.events.length} events, adapter=${cast.meta.adapter})`,
     );
     process.exit(0);
   }
@@ -59,7 +60,7 @@ try {
   if (cmd === "build") {
     const specFile = args[1];
     if (!specFile) throw new Error("Missing <spec.json>");
-    const outFile = getFlagValue(args, "-o") ?? specFile.replace(/\.json$/i, ".fcast.json");
+    const outFile = outputPath(args, specFile, /\.json$/i, ".fcast.json");
     const checkMode = args.includes("--check");
     const spec = JSON.parse(readFileSync(resolve(specFile), "utf8"));
     const adapter = new BashkitWasmAdapter({ wasmInput: loadWasmBytes() });
@@ -78,7 +79,7 @@ try {
         const expected = spec.steps?.[i]?.expectExitCode ?? 0;
         if (cp.exitCode !== expected) {
           console.error(
-            `CHECK FAILED step ${i + 1} (${cp.command}): expected exit ${expected}, got ${cp.exitCode}`
+            `CHECK FAILED step ${i + 1} (${cp.command}): expected exit ${expected}, got ${cp.exitCode}`,
           );
           failed = true;
         }
@@ -86,9 +87,9 @@ try {
       if (failed) process.exit(1);
     }
 
-    writeFileSync(resolve(outFile), JSON.stringify(cast, null, 2) + "\n", "utf8");
+    writeOutput(specFile, outFile, `${JSON.stringify(cast, null, 2)}\n`);
     console.log(
-      `BUILT: ${outFile} (${cast.checkpoints.length} checkpoints, ${cast.events.length} events)`
+      `BUILT: ${outFile} (${cast.checkpoints.length} checkpoints, ${cast.events.length} events)`,
     );
     process.exit(0);
   }
@@ -96,7 +97,7 @@ try {
   if (cmd === "import-cast") {
     const castFile = args[1];
     if (!castFile) throw new Error("Missing <file.cast>");
-    const outFile = getFlagValue(args, "-o") ?? castFile.replace(/\.cast$/i, ".fcast.json");
+    const outFile = outputPath(args, castFile, /\.cast$/i, ".fcast.json");
     const title = getFlagValue(args, "--title");
     const ndjson = readFileSync(resolve(castFile), "utf8");
     const cast = importAsciinemaV2(ndjson, { title });
@@ -105,10 +106,8 @@ try {
       console.error("Imported cast failed validation:", valid.errors.join("; "));
       process.exit(1);
     }
-    writeFileSync(resolve(outFile), JSON.stringify(cast, null, 2) + "\n", "utf8");
-    console.log(
-      `IMPORTED: ${outFile} ("${cast.meta.title}", ${cast.events.length} events)`
-    );
+    writeOutput(castFile, outFile, `${JSON.stringify(cast, null, 2)}\n`);
+    console.log(`IMPORTED: ${outFile} ("${cast.meta.title}", ${cast.events.length} events)`);
     process.exit(0);
   }
 

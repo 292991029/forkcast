@@ -247,10 +247,7 @@ function truncateLineSpans(line: Span[], maxChars: number): Span[] {
   return out;
 }
 
-export function renderCastCardSvg(
-  cast: ForkCastFile,
-  options: CardOptions = {},
-): string {
+export function renderCastCardSvg(cast: ForkCastFile, options: CardOptions = {}): string {
   const themeName: CardThemeName =
     options.theme && PALETTES[options.theme] ? options.theme : "tokyo-night";
   const palette = PALETTES[themeName];
@@ -259,13 +256,10 @@ export function renderCastCardSvg(
   const title = options.title ?? cast.meta.title;
   const ctaText = options.ctaText ?? "▶ Play & ⚡ Take Over";
 
-  const lastEventTime =
-    cast.events.length > 0 ? cast.events[cast.events.length - 1][0] : 0;
+  const lastEventTime = cast.events.length > 0 ? cast.events[cast.events.length - 1][0] : 0;
   const targetSec =
     options.timeSec === undefined || options.timeSec === "auto"
-      ? (cast.checkpoints[1]?.timeSec ??
-          cast.checkpoints[0]?.timeSec ??
-          lastEventTime)
+      ? (cast.checkpoints[1]?.timeSec ?? cast.checkpoints[0]?.timeSec ?? lastEventTime)
       : Math.max(0, options.timeSec);
 
   const rawOutput = cast.events
@@ -275,10 +269,7 @@ export function renderCastCardSvg(
 
   const allLines = parseAnsiToLines(rawOutput, palette);
   // Trim trailing empty lines, then take the last maxLines
-  while (
-    allLines.length > 1 &&
-    allLines[allLines.length - 1].every((s) => s.text.length === 0)
-  ) {
+  while (allLines.length > 1 && allLines[allLines.length - 1].every((s) => s.text.length === 0)) {
     allLines.pop();
   }
   const visible = allLines.slice(-maxLines);

@@ -8,7 +8,7 @@ import { reconstructStateAt } from "../src/state.js";
 
 const wasmPath = resolve(
   process.cwd(),
-  "../../node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm"
+  "../../node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm",
 );
 
 describe("CastRecorder", () => {
@@ -20,7 +20,7 @@ describe("CastRecorder", () => {
         env: { A: "1" },
         files: { "/workspace/start.txt": "hi\n" },
       },
-      { title: "Live session", now: () => t }
+      { title: "Live session", now: () => t },
     );
 
     rec.recordOutput("$ ");
@@ -66,7 +66,7 @@ describe("compileScriptToCast", () => {
           { command: "rm seed.txt", label: "Remove seed" },
         ],
       },
-      adapter
+      adapter,
     );
 
     const valid = validateCast(cast);

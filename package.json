@@ -15,13 +15,16 @@
     "test": "npm test --workspace=@forkcast/core && npm test --workspace=@forkcast/player",
     "test:extensions": "npm test --workspace=@forkcast/ext-readme-card && npm test --workspace=@forkcast/ext-mock-http && npm test --workspace=@forkcast/ext-vitepress",
     "test:e2e": "playwright test",
-    "typecheck": "npm run typecheck --workspace=@forkcast/core && npm run typecheck --workspace=@forkcast/player && npm run typecheck --workspace=@forkcast/studio",
-    "lint": "biome check packages apps tests",
-    "format": "biome format --write packages apps tests",
+    "bench:drafts": "node tests/bench/drafts.mjs",
+    "typecheck": "npm run typecheck --workspace=@forkcast/core && npm run typecheck --workspace=@forkcast/player && npm run typecheck --workspace=@forkcast/studio && npm run typecheck:tests",
+    "typecheck:tests": "tsc -p tsconfig.tests.json",
+    "lint": "biome check packages apps extensions tests",
+    "format": "biome format --write packages apps extensions tests",
     "dev": "npm run dev --workspace=@forkcast/studio"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
-    "@playwright/test": "^1.66.1"
+    "@playwright/test": "^1.66.1",
+    "@types/node": "20.19.43"
   }
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_OUTPUT_BYTES,
   detectUnsupportedTuiCommand,
   formatTuiUnsupportedMessage,
+  MAX_OUTPUT_BYTES,
   truncateOutput,
 } from "../src/adapter.js";
 

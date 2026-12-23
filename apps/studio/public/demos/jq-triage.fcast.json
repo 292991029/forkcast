@@ -6,13 +6,18 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T07:50:09.681Z",
+    "createdAt": "2026-12-23T08:02:09.214Z",
     "prompt": "ops@forkcast:{cwd}$ ",
     "challenge": {
       "goal": "Save the 429 rate_limited request path to /workspace/rate-limited.txt",
       "verify": "grep -q '/api/v1/query' /workspace/rate-limited.txt",
       "hint": "jq -r 'select(.status==429) | .path' api.jsonl > rate-limited.txt"
-    }
+    },
+    "suggestions": [
+      "jq -c 'select(.ms > 1000)' /workspace/api.jsonl",
+      "jq -r '.service' /workspace/api.jsonl | sort | uniq -c",
+      "cat /workspace/errors-summary.txt"
+    ]
   },
   "initialState": {
     "cwd": "/workspace",
@@ -226,7 +231,7 @@
     [
       1.563,
       "o",
-      "-rw-r--r--     1523 2026-12-23 07:50 api.jsonl\r\n12 api.jsonl\r\n"
+      "-rw-r--r--     1523 2026-12-23 08:02 api.jsonl\r\n12 api.jsonl\r\n"
     ],
     [
       1.563,

@@ -1,11 +1,5 @@
 import type { SandboxAdapter } from "./adapter.js";
-import type {
-  CastChallenge,
-  CastEvent,
-  Checkpoint,
-  ForkCastFile,
-  SandboxState,
-} from "./schema.js";
+import type { CastChallenge, CastEvent, Checkpoint, ForkCastFile, SandboxState } from "./schema.js";
 import { diffDirs, diffFiles, normalizePath } from "./state.js";
 
 export interface RecorderOptions {
@@ -17,6 +11,7 @@ export interface RecorderOptions {
   prompt?: string;
   adapterId?: string;
   challenge?: CastChallenge;
+  suggestions?: string[];
   now?: () => number;
 }
 
@@ -84,7 +79,7 @@ export class CastRecorder {
     command: string,
     exitCode: number,
     nextState: SandboxState,
-    label?: string
+    label?: string,
   ): Checkpoint {
     const timeSec = this.nextTimestamp();
     const clonedNext = cloneState(nextState);
@@ -112,6 +107,16 @@ export class CastRecorder {
     return checkpoint;
   }
 
+  /** Extend an existing live view with just the new immutable timeline entries. */
+  appendTimeline(view: ForkCastFile): void {
+    for (let i = view.checkpoints.length; i < this.checkpoints.length; i++) {
+      view.checkpoints.push(this.checkpoints[i]);
+    }
+    for (let i = view.events.length; i < this.events.length; i++) {
+      view.events.push(this.events[i]);
+    }
+  }
+
   finalize(): ForkCastFile {
     return {
       version: 1,
@@ -124,12 +129,13 @@ export class CastRecorder {
         rows: this.options.rows ?? 24,
         adapter: this.options.adapterId ?? "bashkit-wasm",
         createdAt: new Date().toISOString(),
-        ...(this.options.author !== undefined
-          ? { author: this.options.author }
-          : {}),
+        ...(this.options.author !== undefined ? { author: this.options.author } : {}),
         prompt: this.options.prompt ?? DEFAULT_PROMPT,
         ...(this.options.challenge !== undefined
           ? { challenge: { ...this.options.challenge } }
+          : {}),
+        ...(this.options.suggestions !== undefined && this.options.suggestions.length > 0
+          ? { suggestions: [...this.options.suggestions] }
           : {}),
       },
       initialState: cloneState(this.initialState),
@@ -166,6 +172,7 @@ export interface ScriptSpec {
   author?: string;
   prompt?: string;
   challenge?: CastChallenge;
+  suggestions?: string[];
   initialState: SandboxState;
   steps: ScriptStep[];
 }
@@ -176,7 +183,7 @@ const DEFAULT_PAUSE_AFTER_SEC = 0.7;
 
 export async function compileScriptToCast(
   spec: ScriptSpec,
-  adapter: SandboxAdapter
+  adapter: SandboxAdapter,
 ): Promise<ForkCastFile> {
   await adapter.init();
   const session = await adapter.createSession(spec.initialState);
@@ -192,14 +199,13 @@ export async function compileScriptToCast(
     prompt: promptTemplate,
     adapterId: adapter.id,
     challenge: spec.challenge,
+    suggestions: spec.suggestions,
     now: () => virtualTime,
   });
 
   try {
     let cwd = normalizePath(spec.initialState.cwd || "/workspace");
-    recorder.recordOutput(
-      `\x1b[36m${formatPrompt(promptTemplate, cwd)}\x1b[0m`
-    );
+    recorder.recordOutput(`\x1b[36m${formatPrompt(promptTemplate, cwd)}\x1b[0m`);
 
     for (let i = 0; i < spec.steps.length; i++) {
       const step = spec.steps[i];
@@ -227,24 +233,15 @@ export async function compileScriptToCast(
       }
       if (execRes.stderr) {
         virtualTime += 0.05;
-        recorder.recordOutput(
-          `\x1b[31m${normalizeNewlines(execRes.stderr)}\x1b[0m`
-        );
+        recorder.recordOutput(`\x1b[31m${normalizeNewlines(execRes.stderr)}\x1b[0m`);
       }
 
       const nextState = await session.getState();
       cwd = nextState.cwd;
-      recorder.recordCommandComplete(
-        step.command,
-        execRes.exitCode,
-        nextState,
-        step.label
-      );
+      recorder.recordCommandComplete(step.command, execRes.exitCode, nextState, step.label);
 
       if (i < spec.steps.length - 1 || pauseAfter > 0) {
-        recorder.recordOutput(
-          `\x1b[36m${formatPrompt(promptTemplate, cwd)}\x1b[0m`
-        );
+        recorder.recordOutput(`\x1b[36m${formatPrompt(promptTemplate, cwd)}\x1b[0m`);
         virtualTime += pauseAfter;
       }
     }

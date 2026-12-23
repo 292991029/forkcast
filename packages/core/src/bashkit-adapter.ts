@@ -576,6 +576,16 @@ export class BashkitWasmAdapter implements SandboxAdapter {
     const initialOutput = initialParsed.text;
     let lastCwd = initialParsed.cwd ?? startCwd;
 
+    const readWorkspace = async () => {
+      if (disposed) throw new Error("PTY session has already been disposed.");
+      const handle = term.fs();
+      try {
+        return walkWorkspaceVfs(handle, this.workspaceRoot);
+      } finally {
+        handle.free?.();
+      }
+    };
+
     let firstSend = true;
     return {
       send: async (data: string): Promise<PtyOutput> => {
@@ -605,26 +615,13 @@ export class BashkitWasmAdapter implements SandboxAdapter {
         if (disposed) return false;
         return term.isAlternateScreen();
       },
-      readFiles: async (): Promise<Record<string, FileEntry>> => {
-        if (disposed) return {};
-        const handle = term.fs();
-        try {
-          return walkWorkspaceVfs(handle, this.workspaceRoot).files;
-        } finally {
-          handle.free?.();
-        }
-      },
+      readWorkspace,
+      readFiles: async () => (disposed ? {} : (await readWorkspace()).files),
       verifyCommand: async (command: string): Promise<VerifyResult> => {
         if (disposed) {
           return { passed: false, output: "Session disposed.", exitCode: 1 };
         }
-        const handle = term.fs();
-        let snapshot: { files: Record<string, FileEntry>; dirs: string[] };
-        try {
-          snapshot = walkWorkspaceVfs(handle, this.workspaceRoot);
-        } finally {
-          handle.free?.();
-        }
+        const snapshot = await readWorkspace();
         const checker = this.buildInstance(mod, {
           cwd: startCwd,
           env: { ...initialState.env },

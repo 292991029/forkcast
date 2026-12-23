@@ -1,6 +1,6 @@
 # ForkCast 使用说明书
 
-[English](./README.md) · 简体中文
+[English](./README.md) · 简体中文 · [分支录像指南](./docs/分支录像.md) · [后续开发建议](./docs/roadmap.md) · [修复与建议](./修复与建议.md)
 
 > **像 `asciinema` 一样轻量嵌入静态博客和开源文档，但读者可以在任意一帧暂停并「接管终端」，原地进入一个装好当下文件、目录与环境变量的浏览器端 WebAssembly Bash 沙盒。**
 >
@@ -8,15 +8,39 @@
 
 ---
 
-## 1. 本地 30 秒启动
+## 1. 本地启动与分支练习
 
 ```powershell
 cd "d:\agy develop\forkcast"
 npm install   # 首次运行
+npm run build # 首次运行时先生成 core、player 的入口及类型声明
 npm run dev
 ```
 
-打开终端输出的地址即可进入 **ForkCast Studio**。顶部有 3 个页面：
+打开终端输出的地址即可进入 **ForkCast Studio**。
+
+### 从任意一帧录一条自己的分支
+
+**直接试播**　打开 **Showcase → Open .fcast**，选择仓库中的 [rate-limited.fcast](./docs/assets/rate-limited.fcast)。它从 API Log Triage 的第 3.75 秒分叉。播放后，选 **Jump to step… → Step 1** 并点击 **Take Over**，运行 `cat rate-limited.txt` 即可查看这一步提取出的路径。
+
+1. 在 **Showcase** 选择 API Log Triage，暂停在想尝试的位置，点击 **Take Over**。也可以通过 **Open .fcast** 打开以前导出的 `.fcast` 或 `.fcast.json` 录像。
+2. 在接管终端里逐行执行下面两条命令。每次回车后，Studio 会保存这段真实的终端输出与工作区检查点。
+
+   ```bash
+   jq -r 'select(.status == 429) | .path' api.jsonl > rate-limited.txt
+   cat rate-limited.txt
+   ```
+
+3. 点击 **File changes** 看新增的 `/api/v1/query`，点击 **Check Solution** 验证练习。顶部可改分支名称，**Download .fcast** 导出一份独立录像。用 **My branches → Replay** 回放，在任何检查点再次接管即可创建下一条分支。
+4. 刷新后用 **Resume latest** 从最近一次已保存的工作区继续。**Parent frame** 可返回仍在本机的父录像分叉位置。即使父录像缺失，分支也能播放和接管。
+
+**保存范围**　Showcase 默认把练习草稿留在当前浏览器的同一站点。取消 **Autosave on this device** 可改为手动保存。终端回显、文件和起始环境可能包含敏感信息，导出前请检查。保存的是已写入的文件与目录，恢复时会启动新的 Bash 会话。请在离开 `vi` 前先保存文件。独立嵌入版默认不记录读者操作。[查看录制边界和恢复方法](./docs/分支录像.md)
+
+### 长时间练习与旧草稿
+
+Studio 在 IndexedDB 中按步追加终端输出和文件变化。**Saving on this device…** 表示还在写入，看到 **Saved on this device** 再刷新。**My branches** 先列出摘要，点击 **Replay** 或 **Continue** 才会读取对应录像。若提示配额不足，先点 **Download .fcast** 备份，再清理旧练习或重试 **Save locally**。
+
+开启自动保存时，旧版 `localStorage` 草稿会在同站点迁移。只有新副本写入成功才会移除对应的旧记录。关闭自动保存会暂停迁移和后续自动写入，已提交的草稿仍可打开。构建后运行 `npm run bench:drafts` 可复测 [512 步实录的保存、占用和刷新时间](./docs/长录像存储实测.md)。
 
 ### ① Showcase（演示厅）
 内置 3 个由真实 `@everruns/bashkit-wasm` 预生成的招牌演示：`jq` 日志排障、`sed/awk` 脏 CSV 清洗、Bash 脚本 Debug。
@@ -64,7 +88,7 @@ npm run dev
 </fork-cast>
 ```
 
-> Studio 下方的 **Export & Embed** 面板已经支持一键切换这两种代码并复制。`forkcast-player.js` 首包仅约 **91.8 KB gzip**，`.wasm`（约 3.1 MB gzip）只会在读者点击「Take Over」时按相对路径懒加载。
+> Studio 下方的 **Export & Embed** 面板支持切换两种代码并复制。`forkcast-player.js` 首包约 **96 KB gzip**。初始回放不下载 WASM，悬停、聚焦接管按钮或实际接管时才会加载运行时。
 
 ### `<fork-cast>` 属性与事件速查
 
@@ -130,7 +154,8 @@ schemas/         # fcast.v1.schema.json
 ```powershell
 npm run build                               # 构建 core、player（含 embed 包）与 studio
 npm run test                                # 运行 core + player 单元测试
-npm run typecheck                           # 全量 TypeScript 类型检查
+npm run typecheck                           # 检查 core、player、Studio 及测试代码
+npm run typecheck:tests                     # 单独检查 Playwright 配置、端到端用例和浏览器基准 TS
 npm run build:demos --workspace=@forkcast/studio   # 用真实 WASM 重新生成 3 个内置 Demo
 ```
 

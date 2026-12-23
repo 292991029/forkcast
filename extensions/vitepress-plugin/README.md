@@ -1,6 +1,6 @@
 # `@forkcast/ext-vitepress`
 
-Zero-dependency `markdown-it` / **VitePress** fence plugin that turns ```` ```forkcast ```` code blocks directly into embeddable `<fork-cast>` players.
+Zero-dependency `markdown-it` / **VitePress** fence plugin that turns ` ```forkcast ` code blocks directly into embeddable `<fork-cast>` players.
 
 ## Usage in VitePress (`.vitepress/config.ts`)
 

@@ -12,7 +12,8 @@ const RAW_SALES_CSV = [
   "2026-12-04,west,Gadget Lite,49.00",
   "2026-12-05,east,Widget Pro,120.50",
   "2026-12-05,SOUTH,Sensor Kit,85.00",
-].join("\n") + "\n";
+  "",
+].join("\n");
 
 export const csvCleanupDemo: FlagshipDemoMeta = {
   id: "csv-cleanup",
@@ -32,9 +33,21 @@ export const csvCleanupDemo: FlagshipDemoMeta = {
     cols: 84,
     rows: 22,
     prompt: "data@forkcast:{cwd}$ ",
+    suggestions: [
+      "cat /workspace/clean.csv",
+      "awk -F, 'NR>1 {c[$3]++} END {for (k in c) print k, c[k]}' clean.csv",
+      "grep -i widget raw-sales.csv",
+    ],
     challenge: {
       goal: "Create /workspace/north-only.csv containing only header + north region rows from clean.csv",
-      verify: "test -f /workspace/north-only.csv && grep -q 'north' /workspace/north-only.csv && ! grep -q 'south' /workspace/north-only.csv",
+      // Use the known fixture, not a potentially edited clean.csv. Accept either row order.
+      verify: [
+        "awk '",
+        'NR==1 && $0=="date,region,product,amount" {h++}',
+        '$0=="2026-12-01,north,widget pro,120.50" {a++}',
+        '$0=="2026-12-04,north,sensor kit,85.00" {b++}',
+        "END {exit !(NR==3 && h==1 && a==1 && b==1)}' /workspace/north-only.csv",
+      ].join(" "),
       hint: "grep -E '^(date|.*,north,)' clean.csv > north-only.csv",
     },
     initialState: {
@@ -51,17 +64,20 @@ export const csvCleanupDemo: FlagshipDemoMeta = {
         pauseAfterSec: 0.7,
       },
       {
-        command: "grep -v ',N/A$' raw-sales.csv | sed 's/ *, */,/g' | tr 'A-Z' 'a-z' > normalized.csv && cat normalized.csv",
+        command:
+          "grep -v ',N/A$' raw-sales.csv | sed 's/ *, */,/g' | tr 'A-Z' 'a-z' > normalized.csv && cat normalized.csv",
         label: "Drop N/A and normalize",
         pauseAfterSec: 0.8,
       },
       {
-        command: "(head -n 1 normalized.csv; tail -n +2 normalized.csv | sort -u) > clean.csv && wc -l raw-sales.csv clean.csv",
+        command:
+          "(head -n 1 normalized.csv; tail -n +2 normalized.csv | sort -u) > clean.csv && wc -l raw-sales.csv clean.csv",
         label: "Deduplicate records",
         pauseAfterSec: 0.8,
       },
       {
-        command: "awk -F, 'NR>1 {sum[$2]+=$4} END {for (r in sum) printf \"%-6s $%.2f\\n\", r, sum[r]}' clean.csv | sort",
+        command:
+          "awk -F, 'NR>1 {sum[$2]+=$4} END {for (r in sum) printf \"%-6s $%.2f\\n\", r, sum[r]}' clean.csv | sort",
         label: "Revenue by region",
         pauseAfterSec: 0.8,
       },

@@ -270,7 +270,10 @@ describe("BashkitWasmAdapter", () => {
       session.dispose();
     }
 
-    const pty = await adapter.createPtySession({ cwd: "/workspace", env: {}, files: {} }, { cols: 80, rows: 20 });
+    const pty = await adapter.createPtySession(
+      { cwd: "/workspace", env: {}, files: {} },
+      { cols: 80, rows: 20 },
+    );
     try {
       const out = await pty.send("greet pty\r");
       expect(out.output).toContain("HELLO pty");

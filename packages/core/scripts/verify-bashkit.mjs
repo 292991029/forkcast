@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const pkgDir = resolve("node_modules/@everruns/bashkit-wasm");
@@ -45,7 +45,10 @@ const tests = [
   ["awk", `printf "a 10\\nb 20\\n" | awk '{s+=$2} END {print s}'`],
   ["sed", `echo "foo bar foo" | sed 's/foo/baz/g'`],
   ["grep+sort+uniq", `printf "err\\nok\\nerr\\nwarn\\n" | grep -v ok | sort | uniq -c`],
-  ["find+fs", `mkdir -p "/workspace/my dir" && echo hi > "/workspace/my dir/test.txt" && find /workspace -type f`],
+  [
+    "find+fs",
+    `mkdir -p "/workspace/my dir" && echo hi > "/workspace/my dir/test.txt" && find /workspace -type f`,
+  ],
   ["bash-loop", `for i in 1 2 3; do echo "item-$i"; done`],
   ["env+pwd", `echo "$PWD|$APP_ENV"`],
 ];
@@ -53,7 +56,9 @@ const tests = [
 for (const [label, cmd] of tests) {
   try {
     const res = await bash.execute(cmd);
-    console.log(`[PASS] ${label}: exit=${res.exitCode} stdout=${JSON.stringify(res.stdout?.trim())} stderr=${JSON.stringify(res.stderr?.trim())}`);
+    console.log(
+      `[PASS] ${label}: exit=${res.exitCode} stdout=${JSON.stringify(res.stdout?.trim())} stderr=${JSON.stringify(res.stderr?.trim())}`,
+    );
   } catch (err) {
     console.log(`[FAIL] ${label}:`, err?.message || err);
   }
@@ -62,7 +67,10 @@ for (const [label, cmd] of tests) {
 const fs = bash.fs();
 console.log("fs().ls('/workspace'):", fs.ls("/workspace"));
 console.log("fs().ls('/workspace/my dir'):", fs.ls("/workspace/my dir"));
-console.log("fs().readFile('/workspace/my dir/test.txt'):", JSON.stringify(fs.readFile("/workspace/my dir/test.txt")));
+console.log(
+  "fs().readFile('/workspace/my dir/test.txt'):",
+  JSON.stringify(fs.readFile("/workspace/my dir/test.txt")),
+);
 fs.free?.();
 
 // Test infinite loop behavior with default / explicit limits
@@ -70,7 +78,9 @@ try {
   const limited = new Bash({ maxLoopIterations: 100, maxCommands: 100, timeoutMs: 2000 });
   const t0 = Date.now();
   const res = await limited.execute("while true; do :; done");
-  console.log(`[LOOP TEST] finished in ${Date.now() - t0}ms exit=${res.exitCode} stderr=${JSON.stringify(res.stderr?.trim())}`);
+  console.log(
+    `[LOOP TEST] finished in ${Date.now() - t0}ms exit=${res.exitCode} stderr=${JSON.stringify(res.stderr?.trim())}`,
+  );
   limited.free?.();
 } catch (err) {
   console.log(`[LOOP TEST THREW]:`, err?.message || err);

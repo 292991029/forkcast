@@ -52,8 +52,8 @@ export function parseForkCastFenceInfo(info: string): ParsedForkCastFence {
   const attrRegex = /([a-zA-Z-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g;
   const trimmed = info.trim();
   const rest = trimmed.replace(/^forkcast\b/i, "").trim();
-  let match: RegExpExecArray | null;
-  while ((match = attrRegex.exec(rest)) !== null) {
+  let match = attrRegex.exec(rest);
+  while (match !== null) {
     const key = match[1].toLowerCase();
     const val = match[2] ?? match[3] ?? match[4] ?? "true";
     if (key === "src") result.src = val;
@@ -65,6 +65,7 @@ export function parseForkCastFenceInfo(info: string): ParsedForkCastFence {
     } else if (key === "autoplay") {
       result.autoplay = val === "true" || val === "1";
     }
+    match = attrRegex.exec(rest);
   }
   return result;
 }

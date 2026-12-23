@@ -1,12 +1,18 @@
 import {
-  BashkitWasmAdapter,
-  validateCast,
   type ForkCastFile,
   type SandboxAdapter,
+  validateCast,
+  WorkerBashkitAdapter,
 } from "@forkcast/core";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { type ITheme, Terminal } from "@xterm/xterm";
 import xtermCss from "@xterm/xterm/css/xterm.css?inline";
-import { PlayerController, type PlayerSnapshot, type WorkspaceFileItem } from "./controller.js";
+import {
+  PlayerController,
+  type PlayerSnapshot,
+  type TakeoverCapture,
+  type WorkspaceFileItem,
+} from "./controller.js";
 import { PLAYER_STYLES } from "./styles.js";
 
 const THEMES: Record<string, ITheme> = {
@@ -65,20 +71,28 @@ function formatClock(sec: number): string {
 
 export class ForkCastElement extends HTMLElement {
   static get observedAttributes(): string[] {
-    return ["src", "autoplay", "theme", "poster", "start-at", "auto-takeover"];
+    return ["src", "autoplay", "theme", "poster", "start-at", "auto-takeover", "hide-suggestions"];
   }
 
   private readonly shadow: ShadowRoot;
   private term: Terminal | null = null;
+  private fitAddon: FitAddon | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private controller: PlayerController | null = null;
-  private adapter: SandboxAdapter = new BashkitWasmAdapter();
+  private capture?: TakeoverCapture;
+  private adapter: SandboxAdapter = new WorkerBashkitAdapter();
   private currentCast: ForkCastFile | null = null;
   private mounted = false;
   private fetchAbort: AbortController | null = null;
   private drawerOpen = false;
+  private drawerRefreshSeq = 0;
   private selectedFilePath: string | null = null;
   private cachedFiles: WorkspaceFileItem[] = [];
   private lastDrawerKey = "";
+  private hintOpen = false;
+  private lastMode = "IDLE";
+  private scrubbing = false;
+  private lastSuggestionsKey = "";
 
   // DOM refs
   private titleEl!: HTMLElement;
@@ -88,6 +102,8 @@ export class ForkCastElement extends HTMLElement {
   private challengeBarEl!: HTMLElement;
   private challengeGoalEl!: HTMLElement;
   private challengeStatusEl!: HTMLElement;
+  private challengeHintBtn!: HTMLButtonElement;
+  private challengeHintTextEl!: HTMLElement;
   private challengeCheckBtn!: HTMLButtonElement;
   private bannerEl!: HTMLElement;
   private bannerTextEl!: HTMLElement;
@@ -111,6 +127,8 @@ export class ForkCastElement extends HTMLElement {
   private takeOverBtn!: HTMLButtonElement;
   private resetFrameBtn!: HTMLButtonElement;
   private returnBtn!: HTMLButtonElement;
+  private suggestionsBarEl!: HTMLElement;
+  private suggestionsChipsEl!: HTMLElement;
   private shellEl!: HTMLElement;
 
   constructor() {
@@ -143,12 +161,15 @@ export class ForkCastElement extends HTMLElement {
 
   disconnectedCallback(): void {
     this.mounted = false;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.fetchAbort?.abort();
     this.fetchAbort = null;
     this.controller?.dispose();
     this.controller = null;
     this.term?.dispose();
     this.term = null;
+    this.fitAddon = null;
   }
 
   attributeChangedCallback(name: string, oldVal: string | null, newVal: string | null): void {
@@ -159,6 +180,9 @@ export class ForkCastElement extends HTMLElement {
       this.applyTheme();
     } else if (name === "poster" && this.currentCast) {
       this.activateCast(this.currentCast);
+    } else if (name === "hide-suggestions" && this.controller) {
+      this.lastSuggestionsKey = "";
+      this.renderSuggestions(this.controller.state.suggestions);
     }
   }
 
@@ -167,6 +191,15 @@ export class ForkCastElement extends HTMLElement {
     if (this.controller && this.currentCast) {
       this.activateCast(this.currentCast);
     }
+  }
+
+  /** Configure before loading a recording. Disabled by default. */
+  setTakeoverCapture(capture: TakeoverCapture): void {
+    this.capture = capture;
+  }
+
+  canLeaveTakeover(): boolean {
+    return this.controller?.canLeaveTakeover() ?? true;
   }
 
   load(cast: ForkCastFile): void {
@@ -237,7 +270,9 @@ export class ForkCastElement extends HTMLElement {
       <div class="fc-challenge-bar fc-hidden">
         <span class="fc-challenge-goal"></span>
         <span class="fc-challenge-status fc-hidden"></span>
+        <button type="button" class="fc-btn tiny fc-challenge-hint-btn fc-hidden">💡 Hint</button>
         <button type="button" class="fc-btn tiny live-action fc-challenge-check">✓ Check Solution</button>
+        <div class="fc-challenge-hint-text fc-hidden"></div>
       </div>
       <div class="fc-banner info" hidden>
         <span class="fc-banner-text"></span>
@@ -267,7 +302,7 @@ export class ForkCastElement extends HTMLElement {
       <div class="fc-controls">
         <button type="button" class="fc-btn fc-play" title="Play / Pause">▶ Play</button>
         <span class="fc-time">00:00 / 00:00</span>
-        <div class="fc-timeline" role="slider" aria-label="Playback timeline" tabindex="0">
+        <div class="fc-timeline" role="slider" aria-label="Playback timeline" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" tabindex="0">
           <div class="fc-track">
             <div class="fc-fill" style="width: 0%"></div>
             <div class="fc-checkpoints"></div>
@@ -281,6 +316,10 @@ export class ForkCastElement extends HTMLElement {
           <button type="button" class="fc-btn live-action fc-return fc-hidden">← Return to Cast</button>
         </div>
       </div>
+      <div class="fc-suggestions fc-hidden">
+        <span class="fc-suggestions-label">Try in Take Over:</span>
+        <div class="fc-suggestions-chips"></div>
+      </div>
     `;
 
     this.shadow.appendChild(shell);
@@ -292,6 +331,8 @@ export class ForkCastElement extends HTMLElement {
     this.challengeBarEl = shell.querySelector(".fc-challenge-bar")!;
     this.challengeGoalEl = shell.querySelector(".fc-challenge-goal")!;
     this.challengeStatusEl = shell.querySelector(".fc-challenge-status")!;
+    this.challengeHintBtn = shell.querySelector(".fc-challenge-hint-btn")!;
+    this.challengeHintTextEl = shell.querySelector(".fc-challenge-hint-text")!;
     this.challengeCheckBtn = shell.querySelector(".fc-challenge-check")!;
     this.bannerEl = shell.querySelector(".fc-banner")!;
     this.bannerTextEl = shell.querySelector(".fc-banner-text")!;
@@ -315,6 +356,8 @@ export class ForkCastElement extends HTMLElement {
     this.takeOverBtn = shell.querySelector(".fc-takeover")!;
     this.resetFrameBtn = shell.querySelector(".fc-reset")!;
     this.returnBtn = shell.querySelector(".fc-return")!;
+    this.suggestionsBarEl = shell.querySelector(".fc-suggestions")!;
+    this.suggestionsChipsEl = shell.querySelector(".fc-suggestions-chips")!;
 
     this.playBtn.addEventListener("click", () => {
       const state = this.controller?.state;
@@ -349,6 +392,12 @@ export class ForkCastElement extends HTMLElement {
 
     this.filesRefreshBtn.addEventListener("click", () => {
       void this.refreshFilesDrawer();
+    });
+
+    this.challengeHintBtn.addEventListener("click", () => {
+      this.hintOpen = !this.hintOpen;
+      this.challengeHintTextEl.classList.toggle("fc-hidden", !this.hintOpen);
+      this.challengeHintBtn.textContent = this.hintOpen ? "Hide Hint" : "💡 Hint";
     });
 
     this.challengeCheckBtn.addEventListener("click", () => {
@@ -416,14 +465,43 @@ export class ForkCastElement extends HTMLElement {
       }
     });
 
-    this.timelineEl.addEventListener("click", (ev) => {
+    const seekFromPointer = (clientX: number) => {
+      if (!this.controller || !this.currentCast) return;
+      const rect = this.timelineEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      this.controller.seek(ratio * this.controller.state.duration);
+    };
+
+    this.timelineEl.addEventListener("pointerdown", (ev) => {
       if (!this.controller || !this.currentCast) return;
       const target = ev.target as HTMLElement;
       if (target.closest(".fc-cp-dot")) return;
-      const rect = this.timelineEl.getBoundingClientRect();
-      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-      this.controller.seek(ratio * this.controller.state.duration);
+      this.scrubbing = true;
+      try {
+        this.timelineEl.setPointerCapture?.(ev.pointerId);
+      } catch {
+        // ignore pointer capture errors in synthetic events
+      }
+      seekFromPointer(ev.clientX);
     });
+
+    this.timelineEl.addEventListener("pointermove", (ev) => {
+      if (!this.scrubbing) return;
+      seekFromPointer(ev.clientX);
+    });
+
+    const endScrub = (ev: PointerEvent) => {
+      if (!this.scrubbing) return;
+      this.scrubbing = false;
+      try {
+        this.timelineEl.releasePointerCapture?.(ev.pointerId);
+      } catch {
+        // ignore
+      }
+    };
+    this.timelineEl.addEventListener("pointerup", endScrub);
+    this.timelineEl.addEventListener("pointercancel", endScrub);
   }
 
   private applyTheme(): void {
@@ -452,6 +530,8 @@ export class ForkCastElement extends HTMLElement {
       theme,
       convertEol: false,
     });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
     term.open(this.termHostEl);
     term.onData((data) => {
       void this.controller?.handleTerminalInput(data).then(() => {
@@ -461,6 +541,34 @@ export class ForkCastElement extends HTMLElement {
       });
     });
     this.term = term;
+    this.fitAddon = fitAddon;
+
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.fitIfLive();
+      });
+      this.resizeObserver.observe(this.termHostEl);
+    }
+  }
+
+  private fitIfLive(): void {
+    // v1 has a single terminal size. Lock Studio captures to it to keep full-screen
+    // cursor positions and line wraps identical on replay.
+    if (this.capture) return;
+    if (!this.term || !this.fitAddon || this.controller?.state.mode !== "LIVE_TAKEOVER") return;
+    if (this.termHostEl.getClientRects().length === 0) return;
+    try {
+      const dims = this.fitAddon.proposeDimensions();
+      if (!dims) return;
+      const cols = Math.max(40, dims.cols);
+      const rows = Math.max(12, dims.rows);
+      if (cols !== this.term.cols || rows !== this.term.rows) {
+        this.term.resize(cols, rows);
+        this.controller.resize(cols, rows);
+      }
+    } catch {
+      // ignore fit errors when hidden
+    }
   }
 
   private async loadFromUrl(url: string): Promise<void> {
@@ -510,7 +618,12 @@ export class ForkCastElement extends HTMLElement {
     this.termHostEl.classList.remove("fc-hidden");
     this.ensureTerminal();
 
-    this.titleEl.textContent = cast.meta.title;
+    const origin = cast.meta.branch;
+    this.titleEl.textContent = origin
+      ? `${cast.meta.title} ← ${origin.parentTitle} @ ${origin.parentTimeSec.toFixed(3)}s`
+      : cast.meta.title;
+    this.titleEl.title = this.titleEl.textContent;
+    this.shareBtn.classList.toggle("fc-hidden", this.hasAttribute("hide-share"));
     this.term!.resize(cast.meta.cols, cast.meta.rows);
 
     this.controller?.dispose();
@@ -520,8 +633,11 @@ export class ForkCastElement extends HTMLElement {
       clear: () => this.term?.clear(),
       focus: () => this.term?.focus(),
     };
-    this.controller = new PlayerController(sink, this.adapter, (snapshot) =>
-      this.renderState(snapshot)
+    this.controller = new PlayerController(
+      sink,
+      this.adapter,
+      (snapshot) => this.renderState(snapshot),
+      this.capture,
     );
     const posterAttr = this.getAttribute("poster");
     const autoplay = this.getAttribute("autoplay") === "true";
@@ -531,7 +647,13 @@ export class ForkCastElement extends HTMLElement {
     const autoTakeOver = this.getAttribute("auto-takeover") === "true";
 
     let posterTimeSec: number | "auto" | null = "auto";
-    if (autoplay || startAtSec !== null || autoTakeOver || posterAttr === "none" || posterAttr === "false") {
+    if (
+      autoplay ||
+      startAtSec !== null ||
+      autoTakeOver ||
+      posterAttr === "none" ||
+      posterAttr === "false"
+    ) {
       posterTimeSec = null;
     } else if (posterAttr && posterAttr !== "auto") {
       const parsed = Number(posterAttr);
@@ -539,6 +661,9 @@ export class ForkCastElement extends HTMLElement {
     }
     this.lastDrawerKey = "";
     this.selectedFilePath = null;
+    this.hintOpen = false;
+    this.lastSuggestionsKey = "";
+    this.lastMode = "IDLE";
     this.controller.load(cast, { posterTimeSec, startAtSec, autoTakeOver });
     this.renderCheckpointDots(cast);
 
@@ -549,7 +674,9 @@ export class ForkCastElement extends HTMLElement {
 
   private async refreshFilesDrawer(): Promise<void> {
     if (!this.controller) return;
+    const seq = ++this.drawerRefreshSeq;
     const items = await this.controller.getWorkspaceFiles();
+    if (seq !== this.drawerRefreshSeq) return;
     this.cachedFiles = items;
     this.filesToggleBtn.textContent = `📁 Files (${items.filter((i) => i.status !== "deleted").length})`;
     this.filesListEl.innerHTML = "";
@@ -560,7 +687,10 @@ export class ForkCastElement extends HTMLElement {
     }
 
     if (!this.selectedFilePath || !items.some((i) => i.path === this.selectedFilePath)) {
-      const preferred = items.find((i) => i.status !== "unchanged" && i.entry !== null) ?? items.find((i) => i.entry !== null) ?? items[0];
+      const preferred =
+        items.find((i) => i.status !== "unchanged" && i.entry !== null) ??
+        items.find((i) => i.entry !== null) ??
+        items[0];
       this.selectedFilePath = preferred.path;
     }
 
@@ -614,17 +744,18 @@ export class ForkCastElement extends HTMLElement {
 
   private renderCheckpointDots(cast: ForkCastFile): void {
     this.checkpointsEl.innerHTML = "";
-    const duration = this.controller?.state.duration || 1;
+    const state = this.controller?.state;
+    const duration = state?.duration || 1;
     cast.checkpoints.forEach((cp, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "fc-cp-dot";
+      btn.classList.toggle("active", idx === state?.activeCheckpointIndex);
       btn.dataset.cpIndex = String(idx);
       const pct = Math.max(0, Math.min(100, (cp.timeSec / duration) * 100));
       btn.style.left = `${pct}%`;
-      btn.title = cp.label
-        ? `${cp.label} — ${cp.command} (${formatClock(cp.timeSec)})`
-        : `${cp.command} (${formatClock(cp.timeSec)})`;
+      const caption = [cp.label, cp.command].filter(Boolean).join(" — ") || cp.id;
+      btn.title = `${caption} (${formatClock(cp.timeSec)})`;
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         this.controller?.seek(cp.timeSec);
@@ -634,9 +765,16 @@ export class ForkCastElement extends HTMLElement {
   }
 
   private renderState(snap: PlayerSnapshot): void {
-    const pct = snap.duration > 0 ? Math.max(0, Math.min(100, (snap.currentTime / snap.duration) * 100)) : 0;
+    const pct =
+      snap.duration > 0 ? Math.max(0, Math.min(100, (snap.currentTime / snap.duration) * 100)) : 0;
     this.fillEl.style.width = `${pct}%`;
     this.timeEl.textContent = `${formatClock(snap.currentTime)} / ${formatClock(snap.duration)}`;
+    this.timelineEl.setAttribute("aria-valuemax", String(Math.round(snap.duration * 100) / 100));
+    this.timelineEl.setAttribute("aria-valuenow", String(Math.round(snap.currentTime * 100) / 100));
+    this.timelineEl.setAttribute(
+      "aria-valuetext",
+      `${formatClock(snap.currentTime)} of ${formatClock(snap.duration)}`,
+    );
     this.speedBtn.textContent = `${snap.speed}x`;
 
     const isLive = snap.mode === "LIVE_TAKEOVER";
@@ -672,6 +810,16 @@ export class ForkCastElement extends HTMLElement {
       this.challengeCheckBtn.textContent =
         snap.challengeStatus === "checking" ? "Checking…" : "✓ Check Solution";
 
+      if (snap.challenge.hint) {
+        this.challengeHintBtn.classList.remove("fc-hidden");
+        this.challengeHintBtn.textContent = this.hintOpen ? "Hide Hint" : "💡 Hint";
+        this.challengeHintTextEl.textContent = `Hint: ${snap.challenge.hint}`;
+        this.challengeHintTextEl.classList.toggle("fc-hidden", !this.hintOpen);
+      } else {
+        this.challengeHintBtn.classList.add("fc-hidden");
+        this.challengeHintTextEl.classList.add("fc-hidden");
+      }
+
       if (snap.challengeStatus === "idle") {
         this.challengeStatusEl.classList.add("fc-hidden");
       } else {
@@ -680,9 +828,7 @@ export class ForkCastElement extends HTMLElement {
         if (snap.challengeStatus === "passed") {
           this.challengeStatusEl.textContent = "✓ Solved!";
         } else if (snap.challengeStatus === "failed") {
-          this.challengeStatusEl.textContent = snap.challenge.hint
-            ? `Not yet · Hint: ${snap.challenge.hint}`
-            : snap.challengeMessage || "Not yet";
+          this.challengeStatusEl.textContent = snap.challengeMessage || "Not quite yet";
         } else {
           this.challengeStatusEl.textContent = "Checking…";
         }
@@ -691,8 +837,19 @@ export class ForkCastElement extends HTMLElement {
       this.challengeBarEl.classList.add("fc-hidden");
     }
 
+    this.renderSuggestions(snap.suggestions);
+
+    if (this.lastMode === "LIVE_TAKEOVER" && !isLive && this.currentCast && this.term) {
+      this.term.resize(this.currentCast.meta.cols, this.currentCast.meta.rows);
+    } else if (this.lastMode !== "LIVE_TAKEOVER" && isLive) {
+      this.fitIfLive();
+    }
+    this.lastMode = snap.mode;
+
     if (this.drawerOpen) {
-      const drawerKey = `${snap.mode}:${snap.activeCheckpointIndex}:${Math.floor(snap.currentTime * 2)}:${snap.fileCount}`;
+      const drawerKey = isLive
+        ? `LIVE:${snap.fileCount}:${snap.cwd}`
+        : `${snap.mode}:${snap.activeCheckpointIndex}:${snap.fileCount}`;
       if (drawerKey !== this.lastDrawerKey) {
         this.lastDrawerKey = drawerKey;
         void this.refreshFilesDrawer();
@@ -708,7 +865,7 @@ export class ForkCastElement extends HTMLElement {
       this.bannerEl.hidden = false;
       this.bannerEl.className = "fc-banner info";
       this.bannerTextEl.textContent = snap.activeCheckpoint
-        ? `Forked after: ${snap.activeCheckpoint.command} (${formatClock(snap.currentTime)})`
+        ? `Forked after ${snap.activeCheckpoint.command || snap.activeCheckpoint.label || snap.activeCheckpoint.id} (${formatClock(snap.currentTime)})`
         : `Forked at initial state (${formatClock(snap.currentTime)})`;
       this.bannerRetryBtn.classList.add("fc-hidden");
     } else if (isLoading && snap.loadingMessage) {
@@ -725,6 +882,35 @@ export class ForkCastElement extends HTMLElement {
     dots.forEach((dot, idx) => {
       dot.classList.toggle("active", idx === snap.activeCheckpointIndex);
     });
+  }
+
+  private renderSuggestions(suggestions: string[]): void {
+    const hidden = this.hasAttribute("hide-suggestions") || suggestions.length === 0;
+    this.suggestionsBarEl.classList.toggle("fc-hidden", hidden);
+    if (hidden) return;
+    const key = suggestions.join("\0");
+    if (key === this.lastSuggestionsKey) return;
+    this.lastSuggestionsKey = key;
+    this.suggestionsChipsEl.innerHTML = "";
+    for (const cmd of suggestions) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "fc-sug-chip";
+      chip.textContent = cmd;
+      chip.title = "Take over in live WASM PTY and run this command";
+      chip.addEventListener("click", async () => {
+        const orig = chip.textContent;
+        chip.disabled = true;
+        chip.textContent = `Running: ${orig}`;
+        try {
+          await this.runInTakeOver(cmd);
+        } finally {
+          chip.disabled = false;
+          chip.textContent = orig;
+        }
+      });
+      this.suggestionsChipsEl.appendChild(chip);
+    }
   }
 }
 

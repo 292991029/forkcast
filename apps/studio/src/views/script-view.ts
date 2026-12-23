@@ -1,20 +1,35 @@
 import {
   BashkitWasmAdapter,
+  type CastChallenge,
   compileScriptToCast,
   type ScriptStep,
 } from "@forkcast/core";
 import type { ForkCastElement } from "@forkcast/player";
 import { createExportPanel } from "./export-panel.js";
 
+const DEFAULT_COLS = 84;
+const DEFAULT_ROWS = 22;
+
 export function createScriptView(): HTMLElement {
   const root = document.createElement("section");
 
   let title = "Automated Log Summary";
-  let filePath = "/workspace/events.log";
-  let fileContent = "INFO boot\nERROR auth failed\nWARN slow query\nERROR timeout\nERROR auth failed\n";
+  const files: Record<string, string> = {
+    "/workspace/events.log":
+      "INFO boot\nERROR auth failed\nWARN slow query\nERROR timeout\nERROR auth failed\n",
+  };
+  let selectedPath = "/workspace/events.log";
+  let challengeGoal = "";
+  let challengeVerify = "";
+  let challengeHint = "";
+  let suggestionsText = "cat /workspace/summary.txt\ngrep -c ERROR /workspace/events.log";
+
   const steps: ScriptStep[] = [
     { command: "cat events.log", label: "Show raw log" },
-    { command: "grep ERROR events.log | sort | uniq -c > summary.txt && cat summary.txt", label: "Summarize errors" },
+    {
+      command: "grep ERROR events.log | sort | uniq -c > summary.txt && cat summary.txt",
+      label: "Summarize errors",
+    },
   ];
 
   root.innerHTML = `
@@ -31,15 +46,19 @@ export function createScriptView(): HTMLElement {
         <div>
           <div class="field">
             <label>Title</label>
-            <input type="text" class="input fc-title" value="${title}" />
+            <input type="text" class="input fc-title" />
           </div>
-          <div class="field">
-            <label>Seed File Path</label>
-            <input type="text" class="input mono fc-path" value="${filePath}" />
+          <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+            <label class="muted" style="font-weight: 600;">Initial /workspace Files</label>
+            <button type="button" class="btn fc-add-file">+ File</button>
           </div>
-          <div class="field">
-            <label>Seed File Content</label>
+          <div class="fc-file-list"></div>
+          <div class="field" style="margin-top: 10px;">
+            <label class="fc-editor-label"></label>
             <textarea class="textarea mono fc-content" rows="7"></textarea>
+          </div>
+          <div class="row">
+            <button type="button" class="btn danger fc-del-file">Delete File</button>
           </div>
         </div>
 
@@ -49,6 +68,29 @@ export function createScriptView(): HTMLElement {
             <button type="button" class="btn fc-add-step">+ Add Step</button>
           </div>
           <div class="fc-steps"></div>
+
+          <details style="margin-top: 14px;">
+            <summary class="muted" style="cursor: pointer; font-weight: 600;">Optional Challenge &amp; Suggestions</summary>
+            <div style="margin-top: 10px;">
+              <div class="field">
+                <label>Challenge Goal</label>
+                <input type="text" class="input fc-ch-goal" placeholder="e.g. Save unique errors to /workspace/out.txt" />
+              </div>
+              <div class="field">
+                <label>Verify Command (exit 0 = solved)</label>
+                <input type="text" class="input mono fc-ch-verify" placeholder="e.g. test -s /workspace/out.txt" />
+              </div>
+              <div class="field">
+                <label>Hint (optional, hidden behind toggle)</label>
+                <input type="text" class="input fc-ch-hint" placeholder="e.g. Use grep ERROR events.log | sort -u" />
+              </div>
+              <div class="field">
+                <label>One-click Suggestions (one command per line)</label>
+                <textarea class="textarea mono fc-suggestions" rows="3"></textarea>
+              </div>
+            </div>
+          </details>
+
           <div class="muted fc-status" style="margin-top: 8px;"></div>
         </div>
       </div>
@@ -58,15 +100,52 @@ export function createScriptView(): HTMLElement {
   `;
 
   const titleEl = root.querySelector<HTMLInputElement>(".fc-title")!;
-  const pathEl = root.querySelector<HTMLInputElement>(".fc-path")!;
+  const fileListEl = root.querySelector<HTMLElement>(".fc-file-list")!;
+  const editorLabelEl = root.querySelector<HTMLElement>(".fc-editor-label")!;
   const contentEl = root.querySelector<HTMLTextAreaElement>(".fc-content")!;
+  const addFileBtn = root.querySelector<HTMLButtonElement>(".fc-add-file")!;
+  const delFileBtn = root.querySelector<HTMLButtonElement>(".fc-del-file")!;
   const stepsEl = root.querySelector<HTMLElement>(".fc-steps")!;
   const addStepBtn = root.querySelector<HTMLButtonElement>(".fc-add-step")!;
+  const chGoalEl = root.querySelector<HTMLInputElement>(".fc-ch-goal")!;
+  const chVerifyEl = root.querySelector<HTMLInputElement>(".fc-ch-verify")!;
+  const chHintEl = root.querySelector<HTMLInputElement>(".fc-ch-hint")!;
+  const suggestionsEl = root.querySelector<HTMLTextAreaElement>(".fc-suggestions")!;
   const genBtn = root.querySelector<HTMLButtonElement>(".fc-gen-btn")!;
   const statusEl = root.querySelector<HTMLElement>(".fc-status")!;
   const previewSlot = root.querySelector<HTMLElement>(".fc-preview-slot")!;
 
-  contentEl.value = fileContent;
+  titleEl.value = title;
+  suggestionsEl.value = suggestionsText;
+
+  const renderFiles = () => {
+    fileListEl.innerHTML = "";
+    const keys = Object.keys(files).sort();
+    if (keys.length > 0 && !(selectedPath in files)) {
+      selectedPath = keys[0];
+    }
+    for (const path of keys) {
+      const item = document.createElement("div");
+      item.className = `file-item ${path === selectedPath ? "active" : ""}`;
+      item.textContent = path;
+      item.addEventListener("click", () => {
+        selectedPath = path;
+        renderFiles();
+      });
+      fileListEl.appendChild(item);
+    }
+    if (selectedPath in files) {
+      editorLabelEl.textContent = `Editing ${selectedPath}`;
+      contentEl.value = files[selectedPath];
+      contentEl.disabled = false;
+      delFileBtn.disabled = false;
+    } else {
+      editorLabelEl.textContent = "No file selected";
+      contentEl.value = "";
+      contentEl.disabled = true;
+      delFileBtn.disabled = true;
+    }
+  };
 
   const renderSteps = () => {
     stepsEl.innerHTML = "";
@@ -106,9 +185,39 @@ export function createScriptView(): HTMLElement {
     });
   };
 
-  titleEl.addEventListener("input", () => (title = titleEl.value));
-  pathEl.addEventListener("input", () => (filePath = pathEl.value));
-  contentEl.addEventListener("input", () => (fileContent = contentEl.value));
+  titleEl.addEventListener("input", () => {
+    title = titleEl.value;
+  });
+  contentEl.addEventListener("input", () => {
+    if (selectedPath in files) {
+      files[selectedPath] = contentEl.value;
+    }
+  });
+  addFileBtn.addEventListener("click", () => {
+    const raw = window.prompt("New absolute path under /workspace:", "/workspace/sample.txt");
+    if (!raw) return;
+    const path = raw.startsWith("/") ? raw : `/workspace/${raw}`;
+    if (!(path in files)) files[path] = "";
+    selectedPath = path;
+    renderFiles();
+  });
+  delFileBtn.addEventListener("click", () => {
+    if (!(selectedPath in files)) return;
+    delete files[selectedPath];
+    renderFiles();
+  });
+  chGoalEl.addEventListener("input", () => {
+    challengeGoal = chGoalEl.value;
+  });
+  chVerifyEl.addEventListener("input", () => {
+    challengeVerify = chVerifyEl.value;
+  });
+  chHintEl.addEventListener("input", () => {
+    challengeHint = chHintEl.value;
+  });
+  suggestionsEl.addEventListener("input", () => {
+    suggestionsText = suggestionsEl.value;
+  });
   addStepBtn.addEventListener("click", () => {
     steps.push({ command: "", label: "" });
     renderSteps();
@@ -120,24 +229,45 @@ export function createScriptView(): HTMLElement {
       statusEl.textContent = "Add at least one command step.";
       return;
     }
+    const goal = challengeGoal.trim();
+    const verify = challengeVerify.trim();
+    let challenge: CastChallenge | undefined;
+    if (goal || verify) {
+      if (!goal || !verify) {
+        statusEl.textContent = "Provide both Challenge Goal and Verify Command.";
+        return;
+      }
+      challenge = {
+        goal,
+        verify,
+        ...(challengeHint.trim() ? { hint: challengeHint.trim() } : {}),
+      };
+    }
+    const suggestions = suggestionsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .slice(0, 20);
+
     genBtn.disabled = true;
     statusEl.textContent = "Running script inside Bashkit WASM…";
     try {
       const adapter = new BashkitWasmAdapter();
-      const normPath = filePath.startsWith("/") ? filePath : `/workspace/${filePath}`;
       const cast = await compileScriptToCast(
         {
           title: title.trim() || "Generated Cast",
-          cols: 84,
-          rows: 22,
+          cols: DEFAULT_COLS,
+          rows: DEFAULT_ROWS,
+          challenge,
+          suggestions: suggestions.length > 0 ? suggestions : undefined,
           initialState: {
             cwd: "/workspace",
             env: {},
-            files: normPath ? { [normPath]: fileContent } : {},
+            files: { ...files },
           },
           steps: validSteps,
         },
-        adapter
+        adapter,
       );
 
       previewSlot.innerHTML = "";
@@ -158,6 +288,7 @@ export function createScriptView(): HTMLElement {
     }
   });
 
+  renderFiles();
   renderSteps();
   return root;
 }

@@ -1,6 +1,4 @@
-export type FileEntry =
-  | string
-  | { encoding: "base64"; data: string; mode?: number };
+export type FileEntry = string | { encoding: "base64"; data: string; mode?: number };
 
 export interface SandboxState {
   cwd: string;
@@ -39,7 +37,17 @@ export interface CastChallenge {
   hint?: string;
 }
 
+/** Optional provenance. Branch playback never needs to fetch the parent. */
+export interface BranchOrigin {
+  parentTitle: string;
+  parentCreatedAt: string;
+  parentTimeSec: number;
+  parentCheckpointId?: string;
+  capture: "pty-output";
+}
+
 export interface ForkCastMeta {
+  branch?: BranchOrigin;
   title: string;
   description?: string;
   cols: number;
@@ -49,6 +57,7 @@ export interface ForkCastMeta {
   author?: string;
   prompt?: string;
   challenge?: CastChallenge;
+  suggestions?: string[];
 }
 
 export interface ForkCastFile {
@@ -59,9 +68,26 @@ export interface ForkCastFile {
   events: CastEvent[];
 }
 
-export type ValidationResult =
-  | { ok: true; cast: ForkCastFile }
-  | { ok: false; errors: string[] };
+export interface CastValidationLimits {
+  maxFiles: number;
+  maxFileBytes: number;
+  maxTotalBytes: number;
+  maxCheckpoints: number;
+  maxEvents: number;
+}
+
+export const DEFAULT_VALIDATION_LIMITS: Readonly<CastValidationLimits> = {
+  maxFiles: 500,
+  maxFileBytes: 1024 * 1024,
+  maxTotalBytes: 10 * 1024 * 1024,
+  maxCheckpoints: 1000,
+  maxEvents: 100_000,
+};
+
+export type ValidationResult = { ok: true; cast: ForkCastFile } | { ok: false; errors: string[] };
+
+const textEncoder = new TextEncoder();
+const PARENT_TRAVERSAL_RE = /(^|\/)\.\.(\/|$)/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -75,6 +101,15 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
+function isSafeAbsolutePosixPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.startsWith("/") &&
+    !value.includes("\0") &&
+    !PARENT_TRAVERSAL_RE.test(value)
+  );
+}
+
 function isValidFileEntry(value: unknown): value is FileEntry {
   if (typeof value === "string") return true;
   if (!isPlainObject(value)) return false;
@@ -83,11 +118,14 @@ function isValidFileEntry(value: unknown): value is FileEntry {
   return true;
 }
 
-function validateStringRecord(
-  obj: unknown,
-  label: string,
-  errors: string[]
-): void {
+function estimateFileEntryBytes(entry: FileEntry): number {
+  if (typeof entry === "string") {
+    return textEncoder.encode(entry).byteLength;
+  }
+  return Math.ceil((entry.data.length * 3) / 4);
+}
+
+function validateStringRecord(obj: unknown, label: string, errors: string[]): void {
   if (!isPlainObject(obj)) {
     errors.push(`${label} must be an object mapping strings to strings.`);
     return;
@@ -99,27 +137,79 @@ function validateStringRecord(
   }
 }
 
+interface FileTracking {
+  limits: CastValidationLimits;
+  uniquePaths: Set<string>;
+  totalBytes: number;
+}
+
 function validateFileRecord(
   obj: unknown,
   label: string,
-  errors: string[]
+  errors: string[],
+  tracking: FileTracking,
 ): void {
   if (!isPlainObject(obj)) {
     errors.push(`${label} must be an object mapping paths to FileEntry values.`);
     return;
   }
-  for (const [path, entry] of Object.entries(obj)) {
-    if (!path.startsWith("/")) {
-      errors.push(`${label} path "${path}" must be an absolute POSIX path.`);
+  const entries = Object.entries(obj);
+  if (label === "initialState.files" && entries.length > tracking.limits.maxFiles) {
+    errors.push(
+      `${label} exceeds maxFiles limit (${entries.length} > ${tracking.limits.maxFiles}).`,
+    );
+  }
+  for (const [path, entry] of entries) {
+    if (!isSafeAbsolutePosixPath(path)) {
+      errors.push(
+        `${label} path "${path}" must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
+      );
+    } else {
+      tracking.uniquePaths.add(path);
     }
     if (!isValidFileEntry(entry)) {
       errors.push(`${label}["${path}"] must be a string or { encoding: "base64", data: string }.`);
+    } else {
+      const size = estimateFileEntryBytes(entry);
+      if (size > tracking.limits.maxFileBytes) {
+        errors.push(
+          `${label}["${path}"] exceeds maxFileBytes limit (${size} > ${tracking.limits.maxFileBytes}).`,
+        );
+      }
+      tracking.totalBytes += size;
     }
   }
 }
 
-export function validateCast(input: unknown): ValidationResult {
+export function validateCast(
+  input: unknown,
+  limitsOverride?: Partial<CastValidationLimits>,
+): ValidationResult {
+  return validateTimeline(input, limitsOverride);
+}
+
+interface TimelineCursor {
+  checkpoints: number;
+  events: number;
+  checkpointIds: Set<string>;
+  files: FileTracking;
+}
+
+function validateTimeline(
+  input: unknown,
+  limitsOverride?: Partial<CastValidationLimits>,
+  cursor?: TimelineCursor,
+): ValidationResult {
   const errors: string[] = [];
+  const limits: CastValidationLimits = {
+    ...DEFAULT_VALIDATION_LIMITS,
+    ...limitsOverride,
+  };
+  const tracking: FileTracking = cursor?.files ?? {
+    limits,
+    uniquePaths: new Set<string>(),
+    totalBytes: 0,
+  };
 
   if (!isPlainObject(input)) {
     return { ok: false, errors: ["Cast root must be a JSON object."] };
@@ -145,8 +235,12 @@ export function validateCast(input: unknown): ValidationResult {
     if (typeof meta.adapter !== "string" || meta.adapter.trim().length === 0) {
       errors.push("meta.adapter must be a non-empty string.");
     }
-    if (typeof meta.createdAt !== "string" || meta.createdAt.trim().length === 0) {
-      errors.push("meta.createdAt must be a non-empty ISO string.");
+    if (
+      typeof meta.createdAt !== "string" ||
+      meta.createdAt.trim().length === 0 ||
+      Number.isNaN(Date.parse(meta.createdAt))
+    ) {
+      errors.push("meta.createdAt must be a valid non-empty ISO string.");
     }
     if (meta.description !== undefined && typeof meta.description !== "string") {
       errors.push("meta.description must be a string.");
@@ -157,6 +251,22 @@ export function validateCast(input: unknown): ValidationResult {
     if (meta.prompt !== undefined && typeof meta.prompt !== "string") {
       errors.push("meta.prompt must be a string.");
     }
+    if (meta.branch !== undefined) {
+      const b = meta.branch;
+      if (
+        !isPlainObject(b) ||
+        typeof b.parentTitle !== "string" ||
+        !b.parentTitle.trim() ||
+        typeof b.parentCreatedAt !== "string" ||
+        Number.isNaN(Date.parse(b.parentCreatedAt)) ||
+        !isFiniteNonNegative(b.parentTimeSec) ||
+        (b.parentCheckpointId !== undefined &&
+          (typeof b.parentCheckpointId !== "string" || !b.parentCheckpointId.trim())) ||
+        b.capture !== "pty-output"
+      ) {
+        errors.push("meta.branch must specify a valid PTY parent recording and fork time.");
+      }
+    }
     if (meta.challenge !== undefined) {
       if (!isPlainObject(meta.challenge)) {
         errors.push("meta.challenge must be an object with goal and verify strings.");
@@ -164,7 +274,10 @@ export function validateCast(input: unknown): ValidationResult {
         if (typeof meta.challenge.goal !== "string" || meta.challenge.goal.trim().length === 0) {
           errors.push("meta.challenge.goal must be a non-empty string.");
         }
-        if (typeof meta.challenge.verify !== "string" || meta.challenge.verify.trim().length === 0) {
+        if (
+          typeof meta.challenge.verify !== "string" ||
+          meta.challenge.verify.trim().length === 0
+        ) {
           errors.push("meta.challenge.verify must be a non-empty string.");
         }
         if (meta.challenge.hint !== undefined && typeof meta.challenge.hint !== "string") {
@@ -172,37 +285,61 @@ export function validateCast(input: unknown): ValidationResult {
         }
       }
     }
-  }
-
-  if (!isPlainObject(input.initialState)) {
-    errors.push("initialState must be an object.");
-  } else {
-    const init = input.initialState;
-    if (typeof init.cwd !== "string" || !init.cwd.startsWith("/")) {
-      errors.push("initialState.cwd must be an absolute POSIX path.");
-    }
-    validateStringRecord(init.env, "initialState.env", errors);
-    validateFileRecord(init.files, "initialState.files", errors);
-    if (init.dirs !== undefined) {
-      if (!Array.isArray(init.dirs)) {
-        errors.push("initialState.dirs must be an array of absolute POSIX paths.");
+    if (meta.suggestions !== undefined) {
+      if (!Array.isArray(meta.suggestions)) {
+        errors.push("meta.suggestions must be an array of non-empty strings.");
+      } else if (meta.suggestions.length > 20) {
+        errors.push(`meta.suggestions exceeds maximum length (${meta.suggestions.length} > 20).`);
       } else {
-        for (let i = 0; i < init.dirs.length; i++) {
-          const d = init.dirs[i];
-          if (typeof d !== "string" || !d.startsWith("/")) {
-            errors.push(`initialState.dirs[${i}] must be an absolute POSIX path.`);
+        for (let i = 0; i < meta.suggestions.length; i++) {
+          const item = meta.suggestions[i];
+          if (typeof item !== "string" || item.trim().length === 0) {
+            errors.push(`meta.suggestions[${i}] must be a non-empty string.`);
           }
         }
       }
     }
   }
 
-  const checkpointIds = new Set<string>();
+  if (!isPlainObject(input.initialState)) {
+    errors.push("initialState must be an object.");
+  } else if (!cursor?.checkpoints) {
+    const init = input.initialState;
+    if (!isSafeAbsolutePosixPath(init.cwd)) {
+      errors.push(
+        'initialState.cwd must be a safe absolute POSIX path (no NUL bytes or ".." segments).',
+      );
+    }
+    validateStringRecord(init.env, "initialState.env", errors);
+    validateFileRecord(init.files, "initialState.files", errors, tracking);
+    if (init.dirs !== undefined) {
+      if (!Array.isArray(init.dirs)) {
+        errors.push("initialState.dirs must be an array of safe absolute POSIX paths.");
+      } else {
+        for (let i = 0; i < init.dirs.length; i++) {
+          const d = init.dirs[i];
+          if (!isSafeAbsolutePosixPath(d)) {
+            errors.push(
+              `initialState.dirs[${i}] must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const checkpointIds = cursor?.checkpointIds ?? new Set<string>();
   if (!Array.isArray(input.checkpoints)) {
     errors.push("checkpoints must be an array.");
   } else {
-    let prevCpTime = -Infinity;
-    for (let i = 0; i < input.checkpoints.length; i++) {
+    if (input.checkpoints.length > limits.maxCheckpoints) {
+      errors.push(
+        `checkpoints exceeds maxCheckpoints limit (${input.checkpoints.length} > ${limits.maxCheckpoints}).`,
+      );
+    }
+    const start = cursor?.checkpoints ?? 0;
+    let prevCpTime = start ? input.checkpoints[start - 1].timeSec : -Infinity;
+    for (let i = start; i < input.checkpoints.length; i++) {
       const cp = input.checkpoints[i];
       const prefix = `checkpoints[${i}]`;
       if (!isPlainObject(cp)) {
@@ -221,7 +358,9 @@ export function validateCast(input: unknown): ValidationResult {
         errors.push(`${prefix}.timeSec must be a non-negative finite number.`);
       } else {
         if (cp.timeSec < prevCpTime) {
-          errors.push(`${prefix}.timeSec (${cp.timeSec}) must be >= previous checkpoint timeSec (${prevCpTime}).`);
+          errors.push(
+            `${prefix}.timeSec (${cp.timeSec}) must be >= previous checkpoint timeSec (${prevCpTime}).`,
+          );
         }
         prevCpTime = cp.timeSec;
       }
@@ -232,22 +371,26 @@ export function validateCast(input: unknown): ValidationResult {
       if (typeof cp.exitCode !== "number" || !Number.isInteger(cp.exitCode)) {
         errors.push(`${prefix}.exitCode must be an integer.`);
       }
-      if (typeof cp.cwd !== "string" || !cp.cwd.startsWith("/")) {
-        errors.push(`${prefix}.cwd must be an absolute POSIX path.`);
+      if (!isSafeAbsolutePosixPath(cp.cwd)) {
+        errors.push(
+          `${prefix}.cwd must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
+        );
       }
       validateStringRecord(cp.env, `${prefix}.env`, errors);
 
       if (!isPlainObject(cp.fsDiff)) {
         errors.push(`${prefix}.fsDiff must be an object.`);
       } else {
-        validateFileRecord(cp.fsDiff.set, `${prefix}.fsDiff.set`, errors);
+        validateFileRecord(cp.fsDiff.set, `${prefix}.fsDiff.set`, errors, tracking);
         if (!Array.isArray(cp.fsDiff.delete)) {
           errors.push(`${prefix}.fsDiff.delete must be an array of strings.`);
         } else {
           for (let j = 0; j < cp.fsDiff.delete.length; j++) {
             const p = cp.fsDiff.delete[j];
-            if (typeof p !== "string" || !p.startsWith("/")) {
-              errors.push(`${prefix}.fsDiff.delete[${j}] must be an absolute POSIX path.`);
+            if (!isSafeAbsolutePosixPath(p)) {
+              errors.push(
+                `${prefix}.fsDiff.delete[${j}] must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
+              );
             }
           }
         }
@@ -262,8 +405,10 @@ export function validateCast(input: unknown): ValidationResult {
               } else {
                 for (let j = 0; j < arr.length; j++) {
                   const p = arr[j];
-                  if (typeof p !== "string" || !p.startsWith("/")) {
-                    errors.push(`${prefix}.fsDiff.dirs.${key}[${j}] must be an absolute POSIX path.`);
+                  if (!isSafeAbsolutePosixPath(p)) {
+                    errors.push(
+                      `${prefix}.fsDiff.dirs.${key}[${j}] must be a safe absolute POSIX path (no NUL bytes or ".." segments).`,
+                    );
                   }
                 }
               }
@@ -277,11 +422,26 @@ export function validateCast(input: unknown): ValidationResult {
     }
   }
 
+  if (tracking.uniquePaths.size > limits.maxFiles) {
+    errors.push(
+      `Total unique file paths exceed maxFiles limit (${tracking.uniquePaths.size} > ${limits.maxFiles}).`,
+    );
+  }
+  if (tracking.totalBytes > limits.maxTotalBytes) {
+    errors.push(
+      `Total file payload exceeds maxTotalBytes limit (${tracking.totalBytes} > ${limits.maxTotalBytes}).`,
+    );
+  }
+
   if (!Array.isArray(input.events)) {
     errors.push("events must be an array.");
   } else {
-    let prevTime = -Infinity;
-    for (let i = 0; i < input.events.length; i++) {
+    if (input.events.length > limits.maxEvents) {
+      errors.push(`events exceeds maxEvents limit (${input.events.length} > ${limits.maxEvents}).`);
+    }
+    const start = cursor?.events ?? 0;
+    let prevTime = start ? input.events[start - 1][0] : -Infinity;
+    for (let i = start; i < input.events.length; i++) {
       const ev = input.events[i];
       const prefix = `events[${i}]`;
       if (!Array.isArray(ev) || ev.length !== 3) {
@@ -293,7 +453,9 @@ export function validateCast(input: unknown): ValidationResult {
         errors.push(`${prefix}[0] (timeSec) must be a non-negative finite number.`);
       } else {
         if (timeSec < prevTime) {
-          errors.push(`${prefix}[0] (timeSec=${timeSec}) must be >= previous event timeSec (${prevTime}).`);
+          errors.push(
+            `${prefix}[0] (timeSec=${timeSec}) must be >= previous event timeSec (${prevTime}).`,
+          );
         }
         prevTime = timeSec;
       }
@@ -313,4 +475,46 @@ export function validateCast(input: unknown): ValidationResult {
   }
 
   return { ok: true, cast: input as unknown as ForkCastFile };
+}
+
+function jsonBytes(value: unknown): number {
+  return textEncoder.encode(JSON.stringify(value)).length;
+}
+
+function addedBytes(items: unknown[], start: number): number {
+  // The outer array brackets are already included in the empty timeline.
+  if (start === items.length) return 0;
+  return jsonBytes(items.slice(start)) - 2 + (start ? 1 : 0);
+}
+
+/** For a recorder's append-only timeline. Imports must always use validateCast. */
+export function createTimelineGuard(
+  maxBytes: number,
+  limits: CastValidationLimits = DEFAULT_VALIDATION_LIMITS,
+) {
+  const cursor: TimelineCursor = {
+    checkpoints: 0,
+    events: 0,
+    checkpointIds: new Set(),
+    files: { limits, uniquePaths: new Set(), totalBytes: 0 },
+  };
+  let fixedBytes: number | undefined;
+  let timelineBytes = 0;
+  let stopped = false;
+  return (cast: ForkCastFile): number => {
+    if (stopped) throw new Error("This recording has reached a validation limit.");
+    stopped = true;
+    const check = validateTimeline(cast, limits, cursor);
+    if (!check.ok) throw new Error(check.errors[0]);
+    // Metadata may be renamed between steps. Keep the initial state cost constant.
+    fixedBytes ??= jsonBytes({ ...cast, meta: null, events: [], checkpoints: [] }) - 4;
+    timelineBytes += addedBytes(cast.events, cursor.events);
+    timelineBytes += addedBytes(cast.checkpoints, cursor.checkpoints);
+    const total = fixedBytes + jsonBytes(cast.meta) + timelineBytes;
+    if (total > maxBytes) throw new Error(`Recording exceeds ${maxBytes} bytes.`);
+    cursor.events = cast.events.length;
+    cursor.checkpoints = cast.checkpoints.length;
+    stopped = false;
+    return total;
+  };
 }

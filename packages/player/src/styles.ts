@@ -523,4 +523,61 @@ export const PLAYER_STYLES = `
 .fc-hidden {
   display: none !important;
 }
+
+.fc-challenge-hint-text {
+  flex: 1 1 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.fc-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: rgba(15, 23, 42, 0.55);
+  border-top: 1px solid var(--fc-border);
+}
+
+.fc-suggestions-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fc-muted);
+  white-space: nowrap;
+}
+
+.fc-suggestions-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-sug-chip {
+  appearance: none;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.08);
+  color: #bae6fd;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.fc-sug-chip:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.fc-sug-chip:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
 `;

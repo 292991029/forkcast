@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { validateCast } from "@forkcast/core";
+import { outputPath, writeOutput } from "@forkcast/core/cli-output";
 import { renderCastCardSvg, renderReadmeMarkdown } from "../dist/index.js";
 
 function getFlag(args, name) {
@@ -19,7 +20,6 @@ if (!inputFile || inputFile === "-h" || inputFile === "--help") {
   process.exit(0);
 }
 
-const outFile = getFlag(args, "-o") ?? inputFile.replace(/\.fcast\.json$/i, ".svg").replace(/\.json$/i, ".svg");
 const theme = getFlag(args, "--theme") ?? "tokyo-night";
 const url = getFlag(args, "--url") ?? "https://example.com/forkcast/";
 const maxLinesRaw = getFlag(args, "--max-lines");
@@ -34,7 +34,14 @@ if (!checked.ok) {
 }
 
 const svg = renderCastCardSvg(checked.cast, { theme, maxLines });
-writeFileSync(resolve(outFile), svg, "utf8");
+let outFile;
+try {
+  outFile = outputPath(args, inputFile, /(?:\.fcast)?\.json$/i, ".svg");
+  writeOutput(inputFile, outFile, svg);
+} catch (err) {
+  console.error("forkcast-card error:", err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}
 console.log(`CARD: wrote ${outFile} (${svg.length} bytes, theme=${theme})`);
 if (printMd) {
   console.log(renderReadmeMarkdown(outFile, url, checked.cast.meta.title));

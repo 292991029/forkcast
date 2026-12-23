@@ -65,6 +65,8 @@ export interface PtySession {
   resize(cols: number, rows: number): void;
   isAlternateScreen(): boolean;
   readFiles?(): Promise<Record<string, FileEntry>>;
+  /** VFS snapshot without submitting hidden commands or leaving the alternate screen. */
+  readWorkspace?(): Promise<{ files: Record<string, FileEntry>; dirs: string[] }>;
   verifyCommand?(command: string): Promise<VerifyResult>;
   dispose(): void;
 }

@@ -6,13 +6,18 @@
     "cols": 84,
     "rows": 22,
     "adapter": "bashkit-wasm",
-    "createdAt": "2026-12-23T07:50:09.709Z",
+    "createdAt": "2026-12-23T08:02:09.241Z",
     "prompt": "data@forkcast:{cwd}$ ",
     "challenge": {
       "goal": "Create /workspace/north-only.csv containing only header + north region rows from clean.csv",
-      "verify": "test -f /workspace/north-only.csv && grep -q 'north' /workspace/north-only.csv && ! grep -q 'south' /workspace/north-only.csv",
+      "verify": "awk ' NR==1 && $0==\"date,region,product,amount\" {h++} $0==\"2026-12-01,north,widget pro,120.50\" {a++} $0==\"2026-12-04,north,sensor kit,85.00\" {b++} END {exit !(NR==3 && h==1 && a==1 && b==1)}' /workspace/north-only.csv",
       "hint": "grep -E '^(date|.*,north,)' clean.csv > north-only.csv"
-    }
+    },
+    "suggestions": [
+      "cat /workspace/clean.csv",
+      "awk -F, 'NR>1 {c[$3]++} END {for (k in c) print k, c[k]}' clean.csv",
+      "grep -i widget raw-sales.csv"
+    ]
   },
   "initialState": {
     "cwd": "/workspace",

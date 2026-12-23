@@ -1,18 +1,23 @@
 import {
   BashkitWasmAdapter,
   CastRecorder,
+  type ForkCastFile,
   formatPrompt,
   importAsciinemaV2,
   normalizeNewlines,
-  type ForkCastFile,
+  type PtySession,
   type SandboxSession,
 } from "@forkcast/core";
-import { LineEditor, type ForkCastElement } from "@forkcast/player";
+import { type ForkCastElement, LineEditor } from "@forkcast/player";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { createExportPanel } from "./export-panel.js";
 
 const DEFAULT_PROMPT = "author@forkcast:{cwd}$ ";
+const DEFAULT_COLS = 84;
+const DEFAULT_ROWS = 22;
+
+type RecordingMode = "command" | "pty";
 
 export function createRecorderView(): HTMLElement {
   const root = document.createElement("section");
@@ -23,9 +28,12 @@ export function createRecorderView(): HTMLElement {
   };
   let selectedPath = "/workspace/notes.txt";
   let title = "My Live ForkCast";
+  let recMode: RecordingMode = "command";
 
   let adapter: BashkitWasmAdapter | null = null;
   let session: SandboxSession | null = null;
+  let ptySession: PtySession | null = null;
+  let ptyQueue: Promise<void> = Promise.resolve();
   let recorder: CastRecorder | null = null;
   let currentCwd = "/workspace";
   let isRecording = false;
@@ -41,11 +49,18 @@ export function createRecorderView(): HTMLElement {
         </div>
         <div class="field">
           <label>Recording Title</label>
-          <input type="text" class="input fc-title-input" value="${title}" />
+          <input type="text" class="input fc-title-input" />
+        </div>
+        <div class="field">
+          <label>Recording Mode</label>
+          <select class="input fc-mode-select">
+            <option value="command">Command Checkpoints (per-command diff)</option>
+            <option value="pty">Full PTY (vi / less + final workspace diff)</option>
+          </select>
         </div>
         <div class="fc-file-list"></div>
         <div class="field" style="margin-top: 10px;">
-          <label class="fc-editor-label">Editing ${selectedPath}</label>
+          <label class="fc-editor-label"></label>
           <textarea class="textarea mono fc-file-editor" rows="8"></textarea>
         </div>
         <div class="row">
@@ -62,14 +77,14 @@ export function createRecorderView(): HTMLElement {
             </div>
             <div class="row">
               <input type="file" accept=".cast,.json,.ndjson" class="hidden fc-import-input" />
-              <button type="button" class="btn fc-import-btn" title="Import asciinema v2 .cast and attach current /workspace">↑ Import .cast</button>
+              <button type="button" class="btn fc-import-btn" title="Import asciinema v2/v3 .cast and attach current /workspace">↑ Import .cast</button>
               <button type="button" class="btn primary fc-start-btn">● Start Recording</button>
               <button type="button" class="btn danger fc-stop-btn" disabled>■ Stop &amp; Preview</button>
             </div>
           </div>
           <div class="term-box fc-rec-term"></div>
           <div class="muted" style="margin-top: 8px;">
-            Each completed command automatically captures a portable <code>/workspace</code> diff checkpoint.
+            Command mode records a portable <code>/workspace</code> diff checkpoint per command. Full PTY mode supports interactive tools like <code>vi</code> and <code>less</code> and captures the final workspace diff on stop.
           </div>
         </div>
 
@@ -79,6 +94,7 @@ export function createRecorderView(): HTMLElement {
   `;
 
   const titleInput = root.querySelector<HTMLInputElement>(".fc-title-input")!;
+  const modeSelect = root.querySelector<HTMLSelectElement>(".fc-mode-select")!;
   const fileListEl = root.querySelector<HTMLElement>(".fc-file-list")!;
   const editorLabelEl = root.querySelector<HTMLElement>(".fc-editor-label")!;
   const fileEditorEl = root.querySelector<HTMLTextAreaElement>(".fc-file-editor")!;
@@ -91,6 +107,9 @@ export function createRecorderView(): HTMLElement {
   const statusEl = root.querySelector<HTMLElement>(".fc-rec-status")!;
   const termHost = root.querySelector<HTMLElement>(".fc-rec-term")!;
   const previewSlot = root.querySelector<HTMLElement>(".fc-preview-slot")!;
+
+  titleInput.value = title;
+  modeSelect.value = recMode;
 
   const renderFiles = () => {
     fileListEl.innerHTML = "";
@@ -125,6 +144,10 @@ export function createRecorderView(): HTMLElement {
     title = titleInput.value;
   });
 
+  modeSelect.addEventListener("change", () => {
+    recMode = modeSelect.value === "pty" ? "pty" : "command";
+  });
+
   fileEditorEl.addEventListener("input", () => {
     if (selectedPath in files) {
       files[selectedPath] = fileEditorEl.value;
@@ -147,11 +170,50 @@ export function createRecorderView(): HTMLElement {
     renderFiles();
   });
 
+  const finalizeRecording = async () => {
+    if (!recorder) return;
+    isRecording = false;
+    if (ptySession) {
+      try {
+        const finalFiles = (await ptySession.readFiles?.()) ?? { ...files };
+        recorder.recordCommandComplete(
+          "pty session",
+          0,
+          {
+            cwd: currentCwd,
+            env: {},
+            files: finalFiles,
+          },
+          "End of PTY session",
+        );
+      } catch {
+        // ignore readFiles errors on teardown
+      }
+      ptySession.dispose();
+      ptySession = null;
+      ptyQueue = Promise.resolve();
+    }
+    session?.dispose();
+    session = null;
+
+    const cast = recorder.finalize();
+    recorder = null;
+
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    addFileBtn.disabled = false;
+    modeSelect.disabled = false;
+    statusEl.textContent = "Recorded";
+    statusEl.classList.remove("recording");
+    renderFiles();
+    renderPreview(cast);
+  };
+
   const ensureTerminal = () => {
     if (term) return;
     term = new Terminal({
-      cols: 80,
-      rows: 18,
+      cols: DEFAULT_COLS,
+      rows: DEFAULT_ROWS,
       cursorBlink: true,
       fontSize: 13.5,
       theme: {
@@ -162,7 +224,26 @@ export function createRecorderView(): HTMLElement {
     });
     term.open(termHost);
     term.onData((data) => {
-      if (isRecording && editor) {
+      if (!isRecording) return;
+      if (ptySession) {
+        const activePty = ptySession;
+        ptyQueue = ptyQueue
+          .then(async () => {
+            if (!isRecording || ptySession !== activePty) return;
+            const out = await activePty.send(data);
+            if (out.output) {
+              term?.write(out.output);
+              recorder?.recordOutput(out.output);
+            }
+            if (out.cwd) currentCwd = out.cwd;
+            if (out.exited) {
+              await finalizeRecording();
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+      if (editor) {
         void editor.handleData(data);
       }
     });
@@ -183,6 +264,7 @@ export function createRecorderView(): HTMLElement {
 
   startBtn.addEventListener("click", async () => {
     startBtn.disabled = true;
+    modeSelect.disabled = true;
     statusEl.textContent = "Loading WASM…";
     try {
       ensureTerminal();
@@ -194,12 +276,11 @@ export function createRecorderView(): HTMLElement {
         env: {},
         files: { ...files },
       };
-      session = await adapter.createSession(initialState);
       currentCwd = initialState.cwd;
       recorder = new CastRecorder(initialState, {
         title: title.trim() || "Untitled Cast",
-        cols: 80,
-        rows: 18,
+        cols: DEFAULT_COLS,
+        rows: DEFAULT_ROWS,
         prompt: DEFAULT_PROMPT,
         adapterId: adapter.id,
       });
@@ -209,6 +290,27 @@ export function createRecorderView(): HTMLElement {
         recorder?.recordOutput(chunk);
       };
 
+      if (recMode === "pty") {
+        ptySession = await adapter.createPtySession(initialState, {
+          cols: DEFAULT_COLS,
+          rows: DEFAULT_ROWS,
+        });
+        ptyQueue = Promise.resolve();
+        editor = null;
+        isRecording = true;
+        stopBtn.disabled = false;
+        addFileBtn.disabled = true;
+        renderFiles();
+        statusEl.textContent = "● Recording PTY";
+        statusEl.classList.add("recording");
+        const boot = await ptySession.send("");
+        if (boot.output) writeAndRecord(boot.output);
+        if (boot.cwd) currentCwd = boot.cwd;
+        term!.focus();
+        return;
+      }
+
+      session = await adapter.createSession(initialState);
       editor = new LineEditor({
         write: writeAndRecord,
         onClear: () => {
@@ -255,24 +357,12 @@ export function createRecorderView(): HTMLElement {
     } catch (err) {
       statusEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
       startBtn.disabled = false;
+      modeSelect.disabled = false;
     }
   });
 
   stopBtn.addEventListener("click", () => {
-    if (!recorder) return;
-    isRecording = false;
-    const cast = recorder.finalize();
-    recorder = null;
-    session?.dispose();
-    session = null;
-
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    addFileBtn.disabled = false;
-    statusEl.textContent = "Recorded";
-    statusEl.classList.remove("recording");
-    renderFiles();
-    renderPreview(cast);
+    void finalizeRecording();
   });
 
   importBtn.addEventListener("click", () => {

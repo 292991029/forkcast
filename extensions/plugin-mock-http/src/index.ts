@@ -39,10 +39,7 @@ const STATUS_TEXT: Record<number, string> = {
   503: "Service Unavailable",
 };
 
-function matchRoutePath(
-  pattern: string,
-  actualPath: string,
-): Record<string, string> | null {
+function matchRoutePath(pattern: string, actualPath: string): Record<string, string> | null {
   if (pattern === actualPath) return {};
   const patParts = pattern.split("/");
   const actParts = actualPath.split("/");
@@ -108,7 +105,14 @@ function parseCurlArgs(argv: string[]): {
       if (!methodExplicit) method = "HEAD";
     } else if (arg === "-f" || arg === "--fail") {
       failOnHttpError = true;
-    } else if (arg === "-s" || arg === "--silent" || arg === "-S" || arg === "--show-error" || arg === "-L" || arg === "--location") {
+    } else if (
+      arg === "-s" ||
+      arg === "--silent" ||
+      arg === "-S" ||
+      arg === "--show-error" ||
+      arg === "-L" ||
+      arg === "--location"
+    ) {
       // accepted no-ops for offline mock curl
     } else if (arg.startsWith("-") && arg.length > 2 && /^-[sSifIL]+$/.test(arg)) {
       if (arg.includes("i")) includeHeaders = true;
@@ -152,9 +156,7 @@ export function createMockHttpPlugin(options: MockHttpOptions = {}): ForkCastPlu
 
         let urlObj: URL;
         try {
-          urlObj = new URL(
-            parsed.url.includes("://") ? parsed.url : `http://${parsed.url}`,
-          );
+          urlObj = new URL(parsed.url.includes("://") ? parsed.url : `http://${parsed.url}`);
         } catch {
           return { stderr: `curl: invalid URL '${parsed.url}'\n`, exitCode: 3 };
         }
@@ -214,9 +216,7 @@ export function createMockHttpPlugin(options: MockHttpOptions = {}): ForkCastPlu
           const resolvedBody =
             typeof matched.body === "function" ? matched.body(req) : matched.body;
           bodyText =
-            typeof resolvedBody === "string"
-              ? resolvedBody
-              : JSON.stringify(resolvedBody, null, 2);
+            typeof resolvedBody === "string" ? resolvedBody : JSON.stringify(resolvedBody, null, 2);
         } else {
           bodyText = JSON.stringify(
             {

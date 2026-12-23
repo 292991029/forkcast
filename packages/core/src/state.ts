@@ -49,7 +49,7 @@ export function fileEntriesEqual(a: FileEntry, b: FileEntry): boolean {
 
 export function diffFiles(
   prev: Record<string, FileEntry>,
-  next: Record<string, FileEntry>
+  next: Record<string, FileEntry>,
 ): FsDiff {
   const normalizedPrev = new Map<string, FileEntry>();
   for (const [k, v] of Object.entries(prev)) {
@@ -81,10 +81,7 @@ export function diffFiles(
   return { set, delete: del };
 }
 
-export function diffDirs(
-  prev: readonly string[] = [],
-  next: readonly string[] = []
-): DirsDiff {
+export function diffDirs(prev: readonly string[] = [], next: readonly string[] = []): DirsDiff {
   const prevSet = new Set(prev.map(normalizePath));
   const nextSet = new Set(next.map(normalizePath));
   const add: string[] = [];
@@ -102,10 +99,7 @@ export function diffDirs(
   return { add, delete: del };
 }
 
-export function applyDirsDiff(
-  base: readonly string[] = [],
-  diff?: DirsDiff
-): string[] {
+export function applyDirsDiff(base: readonly string[] = [], diff?: DirsDiff): string[] {
   const set = new Set(base.map(normalizePath));
   if (diff) {
     for (const d of diff.delete) set.delete(normalizePath(d));
@@ -116,7 +110,7 @@ export function applyDirsDiff(
 
 export function applyFsDiff(
   base: Record<string, FileEntry>,
-  diff: FsDiff
+  diff: FsDiff,
 ): Record<string, FileEntry> {
   const result: Record<string, FileEntry> = {};
   for (const [k, v] of Object.entries(base)) {
@@ -136,7 +130,7 @@ export function applyFsDiff(
 
 export function findCheckpointAt(
   cast: ForkCastFile,
-  timeSec: number
+  timeSec: number,
 ): { index: number; checkpoint: Checkpoint | null } {
   let index = -1;
   for (let i = 0; i < cast.checkpoints.length; i++) {
@@ -154,7 +148,7 @@ export function findCheckpointAt(
 
 export function reconstructStateAt(
   cast: ForkCastFile,
-  timeSec: number
+  timeSec: number,
 ): {
   state: SandboxState;
   checkpoint: Checkpoint | null;

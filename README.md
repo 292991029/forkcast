@@ -6,6 +6,9 @@ English · [简体中文](./README.zh-CN.md)
 
 ## Highlights
 
+- **Practice branches in Showcase.** Take over any frame, run a command and compare file changes. Studio records live PTY output and workspace checkpoints. Resume a local draft or download an independent `.fcast` and open it on another device. The standalone player keeps capture disabled by default. [中文使用说明](./docs/分支录像.md)
+- **Incremental autosave.** Studio appends new events and checkpoints to IndexedDB, then confirms the commit. Older localStorage drafts migrate when autosave is on. Wait for **Saved on this device** before refreshing. If storage fails, download a copy. Run `npm run bench:drafts` after building to [compare both storage paths](./docs/长录像存储实测.md).
+
 - **Instant passive playback + Poster frame:** Renders a crisp preview frame immediately via `poster="auto"` without fetching WASM upfront.
 - **One-click Take Over (Full WASM PTY):** Clicking **⚡ Take Over** (or pressing `T`) lazy-loads `@everruns/bashkit-wasm`, folds `initialState` + checkpoint `fsDiff`s (including empty dirs), and opens a **native in-browser Bash PTY** via `Terminal` — complete with full-screen `vi`, `less`, `more`, tab completion, and `jq`, `awk`, `sed`, `grep`, `find`, `sort`, `uniq`. Includes hover prefetch, `maxMemory` cap (64 MB), and race-safe cancellation.
 - **Embeddable `<fork-cast>` Web Component:** Drop into any static blog, Markdown doc, or GitHub Pages site with either an external `.fcast.json` or self-contained inline JSON (`poster="auto"|"none"|<sec>`, `start-at="<sec>"`, `auto-takeover="true"`, keyboard shortcuts `Space` / `←` / `→` / `T`, collapsible **📁 Files** drawer synced to timeline diff badges `+`/`~`/`-`, and one-click **🔗** frame deep-link copy).
@@ -47,9 +50,10 @@ apps/studio      # Static Vite Showcase, Live Recorder, Script-to-Cast & Export 
 
 ```bash
 npm install
+npm run build      # Generate package exports and declarations before testing
 npm run test       # Run Vitest unit & integration tests across core + player
-npm run typecheck  # Type-check all workspaces
-npm run build      # Build core, player (+ embed bundle), and studio static site
+npm run typecheck  # Check core, player, Studio and the browser tests
+npm run typecheck:tests  # Check Playwright configuration, E2E tests and browser benchmark TS
 npm run dev        # Start Studio dev server
 ```
 

@@ -69,8 +69,7 @@ export class LineEditor {
   }
 
   private insertText(text: string): void {
-    this.buffer =
-      this.buffer.slice(0, this.cursor) + text + this.buffer.slice(this.cursor);
+    this.buffer = this.buffer.slice(0, this.cursor) + text + this.buffer.slice(this.cursor);
     this.cursor += text.length;
     this.redrawLine();
   }
@@ -80,16 +79,11 @@ export class LineEditor {
     if (this.historyIndex === this._history.length && delta === -1) {
       this.draftBeforeHistory = this.buffer;
     }
-    const nextIdx = Math.max(
-      0,
-      Math.min(this._history.length, this.historyIndex + delta)
-    );
+    const nextIdx = Math.max(0, Math.min(this._history.length, this.historyIndex + delta));
     if (nextIdx === this.historyIndex) return;
     this.historyIndex = nextIdx;
     this.buffer =
-      nextIdx === this._history.length
-        ? this.draftBeforeHistory
-        : this._history[nextIdx];
+      nextIdx === this._history.length ? this.draftBeforeHistory : this._history[nextIdx];
     this.cursor = this.buffer.length;
     this.redrawLine();
   }
@@ -112,9 +106,7 @@ export class LineEditor {
       const replacement = candidates[0];
       const suffix = replacement.endsWith("/") ? "" : " ";
       const nextBefore =
-        beforeCursor.slice(0, beforeCursor.length - token.length) +
-        replacement +
-        suffix;
+        beforeCursor.slice(0, beforeCursor.length - token.length) + replacement + suffix;
       this.buffer = nextBefore + this.buffer.slice(this.cursor);
       this.cursor = nextBefore.length;
       this.redrawLine();
@@ -123,8 +115,7 @@ export class LineEditor {
 
     const lcp = commonPrefix(candidates);
     if (lcp.length > token.length) {
-      const nextBefore =
-        beforeCursor.slice(0, beforeCursor.length - token.length) + lcp;
+      const nextBefore = beforeCursor.slice(0, beforeCursor.length - token.length) + lcp;
       this.buffer = nextBefore + this.buffer.slice(this.cursor);
       this.cursor = nextBefore.length;
       this.redrawLine();
@@ -183,9 +174,7 @@ export class LineEditor {
         }
         if (rest.startsWith("3~")) {
           if (this.cursor < this.buffer.length) {
-            this.buffer =
-              this.buffer.slice(0, this.cursor) +
-              this.buffer.slice(this.cursor + 1);
+            this.buffer = this.buffer.slice(0, this.cursor) + this.buffer.slice(this.cursor + 1);
             this.redrawLine();
           }
           i += 4;
@@ -229,9 +218,7 @@ export class LineEditor {
       // Backspace (DEL or BS)
       if (ch === "\x7f" || ch === "\b") {
         if (this.cursor > 0) {
-          this.buffer =
-            this.buffer.slice(0, this.cursor - 1) +
-            this.buffer.slice(this.cursor);
+          this.buffer = this.buffer.slice(0, this.cursor - 1) + this.buffer.slice(this.cursor);
           this.cursor -= 1;
           this.redrawLine();
         }

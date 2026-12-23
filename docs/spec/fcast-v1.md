@@ -50,9 +50,19 @@ export interface ForkCastMeta {
   author?: string;
   prompt?: string;
   challenge?: CastChallenge;
+  suggestions?: string[];
+  branch?: {
+    capture: "pty-output";
+    parentTitle: string;
+    parentCreatedAt: string;
+    parentTimeSec: number;
+    parentCheckpointId?: string;
+  };
 }
 ```
 
+- A branch is a self-contained v1 recording. At branch time zero, `initialState` holds the parent workspace reconstructed at `parentTimeSec`. The optional parent fields are descriptive provenance. Loading a branch never fetches a parent or executes a recorded command.
+- For `capture: "pty-output"`, output events contain the PTY display stream. Checkpoints represent successful VFS snapshots with `command: ""` and `exitCode: 0`. The PTY exposes only the exit status of the shell itself. Checkpoint environments preserve the parent frame's exported environment.
 - `title`: Non-empty string describing the recording.
 - `cols`, `rows`: Positive integers specifying the recorded terminal viewport. Playback locks to these dimensions to preserve exact ANSI line wrapping.
 - `adapter`: Non-empty identifier of the recording runtime (e.g., `"bashkit-wasm"`).
@@ -61,7 +71,8 @@ export interface ForkCastMeta {
 - `challenge`: Optional interactive task definition for live takeover verification:
   - `goal`: Non-empty task description shown to the learner.
   - `verify`: Non-empty shell command executed in a clean snapshot clone (`exitCode === 0` indicates pass).
-  - `hint`: Optional human-readable hint.
+  - `hint`: Optional human-readable hint (hidden behind a non-spoiler toggle in `<fork-cast>`).
+- `suggestions`: Optional array (max 20 items) of non-empty shell command strings rendered as one-click **Try in Take Over** chips by `<fork-cast>`.
 
 ---
 
@@ -158,6 +169,7 @@ For string entries, byte size is measured in UTF-8 via `TextEncoder`. For base64
 
 ## 7. Versioning & v1.1 Extension Policy
 
-- **Minor / Backward-Compatible Additions (stay on `version: 1`)**: New optional properties (such as `dirs`, `meta.challenge`, future `meta.suggestions` or `checkpoints[].suggestions`, or optional asciicast `"m"` marker imports) MUST be safely ignorable by older v1 players.
+- **Minor / Backward-Compatible Additions (stay on `version: 1`)**: New optional properties (such as `dirs`, `meta.challenge`, `meta.suggestions`, or `checkpoints[].suggestions`) MUST be safely ignorable by older v1 players.
+- **Asciinema Import**: `importAsciinemaV2()` supports both asciicast **v2** (absolute timestamps) and **v3** (relative delta timestamps + `term.cols`/`term.rows`), mapping `"m"` marker tuples into non-destructive `Checkpoint` entries and `"c"` events.
 - **Breaking Changes**: Removing or changing the semantics of required v1 fields requires incrementing `version` to `2` and providing a migration utility in `@forkcast/core`.
 - **Machine-Readable Schema**: See [`schemas/fcast.v1.schema.json`](../../schemas/fcast.v1.schema.json).

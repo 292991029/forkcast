@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   forkcastMarkdownPlugin,
+  type MarkdownItLike,
   parseForkCastFenceInfo,
   renderForkCastHtml,
-  type MarkdownItLike,
 } from "../src/index.js";
 
 describe("parseForkCastFenceInfo", () => {
@@ -29,14 +29,18 @@ describe("renderForkCastHtml", () => {
       scriptUrl: "https://cdn.example.com/forkcast-player.js",
       defaultTheme: "tokyo-night",
     });
-    expect(html).toContain('<script type="module" src="https://cdn.example.com/forkcast-player.js"></script>');
+    expect(html).toContain(
+      '<script type="module" src="https://cdn.example.com/forkcast-player.js"></script>',
+    );
     expect(html).toContain('src="./a.fcast.json?x=1&amp;y=2"');
     expect(html).toContain('theme="tokyo-night"');
   });
 
   it("renders inline JSON safely escaping </script>", () => {
     const html = renderForkCastHtml("forkcast", '{"note":"</script><b>x</b>"}');
-    expect(html).toContain('<script type="application/json">{"note":"<\\/script><b>x</b>"}</script>');
+    expect(html).toContain(
+      '<script type="application/json">{"note":"<\\/script><b>x</b>"}</script>',
+    );
   });
 });
 

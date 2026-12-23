@@ -26,12 +26,9 @@ export class CastClock {
   constructor(cast: ForkCastFile, callbacks: ClockCallbacks) {
     this.cast = cast;
     this.callbacks = callbacks;
-    const lastEventTime =
-      cast.events.length > 0 ? cast.events[cast.events.length - 1][0] : 0;
+    const lastEventTime = cast.events.length > 0 ? cast.events[cast.events.length - 1][0] : 0;
     const lastCpTime =
-      cast.checkpoints.length > 0
-        ? cast.checkpoints[cast.checkpoints.length - 1].timeSec
-        : 0;
+      cast.checkpoints.length > 0 ? cast.checkpoints[cast.checkpoints.length - 1].timeSec : 0;
     this._duration = Math.max(lastEventTime, lastCpTime);
   }
 
@@ -147,10 +144,7 @@ export class CastClock {
     if (!this._isPlaying) return;
 
     if (this._nextEventIndex >= this.cast.events.length) {
-      const remainingMs = Math.max(
-        0,
-        ((this._duration - this.currentTime) / this._speed) * 1000
-      );
+      const remainingMs = Math.max(0, ((this._duration - this.currentTime) / this._speed) * 1000);
       if (remainingMs <= 0) {
         this.finish();
         return;

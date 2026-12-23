@@ -1,10 +1,20 @@
-import { registerForkCastElement } from "@forkcast/player";
+import { WorkerBashkitAdapter } from "@forkcast/core";
+import BashkitWorker from "@forkcast/core/worker?worker";
+import { ForkCastElement } from "@forkcast/player";
 import "./styles.css";
 import { createRecorderView } from "./views/recorder-view.js";
 import { createScriptView } from "./views/script-view.js";
 import { createShowcaseView } from "./views/showcase-view.js";
 
-registerForkCastElement("fork-cast");
+// Vite resolves the worker relative to the deployed Studio bundle, including subpath hosts.
+class StudioPlayer extends ForkCastElement {
+  constructor() {
+    super();
+    this.setAdapter(new WorkerBashkitAdapter({ createWorker: () => new BashkitWorker() }));
+  }
+}
+
+customElements.define("fork-cast", StudioPlayer);
 
 type TabId = "showcase" | "recorder" | "script";
 
@@ -50,8 +60,15 @@ function activateTab(tab: TabId): void {
   for (const btn of tabButtons) {
     btn.classList.toggle("active", btn.dataset.tab === tab);
   }
-  mainSlot.innerHTML = "";
-  mainSlot.appendChild(getView(tab));
+  const next = getView(tab);
+  // Removing a player from the DOM disposes its PTY, including unsaved workspace changes.
+  for (const view of Object.values(views)) {
+    if (view !== next && !view.hidden) {
+      for (const player of view.querySelectorAll<ForkCastElement>("fork-cast")) player.pause();
+    }
+    view.hidden = view !== next;
+  }
+  if (!next.isConnected) mainSlot.appendChild(next);
 }
 
 for (const btn of tabButtons) {

@@ -1,19 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  BashkitWasmAdapter,
-  compileScriptToCast,
-  validateCast,
-} from "@forkcast/core";
+import { BashkitWasmAdapter, compileScriptToCast, validateCast } from "@forkcast/core";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const studioRoot = resolve(__dirname, "..");
 const repoRoot = resolve(studioRoot, "../..");
-const wasmPath = resolve(
-  repoRoot,
-  "node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm"
-);
+const wasmPath = resolve(repoRoot, "node_modules/@everruns/bashkit-wasm/bashkit_wasm_bg.wasm");
 const outDir = resolve(studioRoot, "public/demos");
 mkdirSync(outDir, { recursive: true });
 
@@ -46,7 +39,7 @@ for (const demo of [jqTriageDemo, csvCleanupDemo, scriptDebugDemo]) {
     throw new Error(`Invalid generated cast for ${demo.id}: ${check.errors.join("; ")}`);
   }
   const dest = resolve(outDir, `${demo.id}.fcast.json`);
-  writeFileSync(dest, JSON.stringify(cast, null, 2) + "\n", "utf8");
+  writeFileSync(dest, `${JSON.stringify(cast, null, 2)}\n`, "utf8");
   const kb = (Buffer.byteLength(JSON.stringify(cast)) / 1024).toFixed(1);
   console.log(`  -> wrote ${dest} (${cast.checkpoints.length} checkpoints, ${kb} KB compact)`);
 }

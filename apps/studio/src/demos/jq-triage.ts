@@ -23,7 +23,8 @@ const API_LOGS_JSONL = [
   '{"ts":"2026-12-23T06:59:29Z","service":"checkout","method":"POST","path":"/api/v1/refund","status":500,"ms":1760,"err":"db_pool_timeout"}',
   '{"ts":"2026-12-23T06:59:31Z","service":"gateway","method":"GET","path":"/api/v1/users","status":200,"ms":28}',
   '{"ts":"2026-12-23T06:59:35Z","service":"checkout","method":"POST","path":"/api/v1/orders","status":500,"ms":2340,"err":"db_pool_timeout"}',
-].join("\n") + "\n";
+  "",
+].join("\n");
 
 export const jqTriageDemo: FlagshipDemoMeta = {
   id: "jq-triage",
@@ -43,6 +44,11 @@ export const jqTriageDemo: FlagshipDemoMeta = {
     cols: 84,
     rows: 22,
     prompt: "ops@forkcast:{cwd}$ ",
+    suggestions: [
+      "jq -c 'select(.ms > 1000)' /workspace/api.jsonl",
+      "jq -r '.service' /workspace/api.jsonl | sort | uniq -c",
+      "cat /workspace/errors-summary.txt",
+    ],
     challenge: {
       goal: "Save the 429 rate_limited request path to /workspace/rate-limited.txt",
       verify: "grep -q '/api/v1/query' /workspace/rate-limited.txt",
@@ -62,17 +68,20 @@ export const jqTriageDemo: FlagshipDemoMeta = {
         pauseAfterSec: 0.6,
       },
       {
-        command: "jq -r 'select(.status >= 500) | \"\\(.status) \\(.service) \\(.path) (\\(.ms)ms)\"' api.jsonl",
+        command:
+          "jq -r 'select(.status >= 500) | \"\\(.status) \\(.service) \\(.path) (\\(.ms)ms)\"' api.jsonl",
         label: "Filter 5xx errors",
         pauseAfterSec: 0.9,
       },
       {
-        command: "jq -r 'select(.status >= 500) | .err' api.jsonl | sort | uniq -c | sort -rn > errors-summary.txt && cat errors-summary.txt",
+        command:
+          "jq -r 'select(.status >= 500) | .err' api.jsonl | sort | uniq -c | sort -rn > errors-summary.txt && cat errors-summary.txt",
         label: "Aggregate root causes",
         pauseAfterSec: 0.9,
       },
       {
-        command: "jq -r 'select(.service==\"checkout\" and .status==500) | .ms' api.jsonl | awk '{s+=$1; n++} END {printf \"checkout 500 avg latency: %.0fms (%d hits)\\n\", s/n, n}'",
+        command:
+          "jq -r 'select(.service==\"checkout\" and .status==500) | .ms' api.jsonl | awk '{s+=$1; n++} END {printf \"checkout 500 avg latency: %.0fms (%d hits)\\n\", s/n, n}'",
         label: "Compute avg latency",
         pauseAfterSec: 0.8,
       },

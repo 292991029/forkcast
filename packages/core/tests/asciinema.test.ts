@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,7 +9,13 @@ import { validateCast } from "../src/schema.js";
 describe("importAsciinemaV2", () => {
   it("converts valid asciicast v2 NDJSON to valid .fcast v1", () => {
     const ndjson = [
-      JSON.stringify({ version: 2, width: 90, height: 28, title: "Hello Cast", timestamp: 1700000000 }),
+      JSON.stringify({
+        version: 2,
+        width: 90,
+        height: 28,
+        title: "Hello Cast",
+        timestamp: 1700000000,
+      }),
       JSON.stringify([0.1, "o", "$ echo hi\r\n"]),
       JSON.stringify([0.5, "i", "\r"]), // input ignored
       JSON.stringify([0.4, "o", "hi\r\n"]), // jitter clamped monotonically
@@ -27,14 +33,104 @@ describe("importAsciinemaV2", () => {
     expect(cast.initialState.files["/workspace/a.txt"]).toBe("x");
   });
 
-  it("rejects invalid or non-v2 headers", () => {
+  it("rejects invalid or non-v2/v3 headers", () => {
     expect(() => importAsciinemaV2("")).toThrow(/empty/i);
-    expect(() => importAsciinemaV2('{"version":1}\n')).toThrow(/version 2/i);
+    expect(() => importAsciinemaV2('{"version":1}\n')).toThrow(/version 2 or 3/i);
+  });
+
+  it("converts asciicast v2 marker events into checkpoints", () => {
+    const ndjson = [
+      JSON.stringify({ version: 2, width: 80, height: 24, title: "With Markers" }),
+      JSON.stringify([0.1, "o", "$ ls\r\n"]),
+      JSON.stringify([0.5, "m", "Inspect files"]),
+      JSON.stringify([1.0, "m", "   "]),
+      JSON.stringify([1.2, "o", "done\r\n"]),
+    ].join("\n");
+
+    const cast = importAsciinemaV2(ndjson);
+    expect(validateCast(cast)).toMatchObject({ ok: true });
+    expect(cast.checkpoints).toHaveLength(2);
+    expect(cast.checkpoints[0]).toMatchObject({
+      id: "marker-1",
+      timeSec: 0.5,
+      label: "Inspect files",
+    });
+    expect(cast.checkpoints[1]).toMatchObject({ id: "marker-2", timeSec: 1.0, label: "Marker 2" });
+    expect(cast.events.filter(([, type]) => type === "c")).toEqual([
+      [0.5, "c", "marker-1"],
+      [1.0, "c", "marker-2"],
+    ]);
+  });
+
+  it("imports asciicast v3 with relative delta timestamps and term dimensions", () => {
+    const ndjson = [
+      JSON.stringify({ version: 3, term: { cols: 100, rows: 30 }, title: "V3 Cast" }),
+      "# comment line",
+      JSON.stringify([0.2, "o", "step1\r\n"]),
+      JSON.stringify([0.5, "m", "Halfway"]),
+      JSON.stringify([0.3, "o", "step2\r\n"]),
+    ].join("\n");
+
+    const cast = importAsciinemaV2(ndjson);
+    expect(validateCast(cast)).toMatchObject({ ok: true });
+    expect(cast.meta.cols).toBe(100);
+    expect(cast.meta.rows).toBe(30);
+    expect(cast.events).toEqual([
+      [0.2, "o", "step1\r\n"],
+      [0.7, "c", "marker-1"],
+      [1.0, "o", "step2\r\n"],
+    ]);
   });
 });
 
 describe("forkcast CLI", () => {
   const cliPath = resolve(process.cwd(), "bin/forkcast.mjs");
+
+  it.each([
+    ["import-cast", "lesson.ndjson", '{"version":2}\n[0.1,"o","hello"]\n'],
+    [
+      "build",
+      "recipe.spec",
+      JSON.stringify({
+        title: "Sample",
+        initialState: { cwd: "/workspace", env: {}, files: {} },
+        steps: [{ command: "echo OK" }],
+      }),
+    ],
+  ])("keeps the %s input intact even through file aliases", (command, filename, data) => {
+    const dir = mkdtempSync(join(tmpdir(), "forkcast-paths-"));
+    try {
+      const input = join(dir, filename);
+      writeFileSync(input, data);
+      const run = (...args: string[]) =>
+        execFileSync(process.execPath, [cliPath, command, input, ...args], {
+          cwd: dir,
+          stdio: "pipe",
+        });
+      run();
+      expect(readFileSync(input, "utf8")).toBe(data);
+      expect(validateCast(JSON.parse(readFileSync(`${input}.fcast.json`, "utf8"))).ok).toBe(true);
+
+      const aliases = [input, `./${filename}`];
+      try {
+        linkSync(input, join(dir, "hardlink"));
+        aliases.push("hardlink");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== "EPERM") throw err;
+      }
+      if (process.platform !== "win32") {
+        symlinkSync(filename, join(dir, "symlink"));
+        aliases.push("symlink");
+      }
+      for (const alias of aliases) {
+        expect(() => run("-o", alias)).toThrow(/refusing to overwrite/i);
+        expect(readFileSync(input, "utf8")).toBe(data);
+      }
+      expect(() => run("-o")).toThrow(/missing output path/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("validates, imports, and builds with --check", () => {
     const dir = mkdtempSync(join(tmpdir(), "forkcast-cli-"));
@@ -50,13 +146,13 @@ describe("forkcast CLI", () => {
             { command: "cat a.txt", expectExitCode: 0 },
             { command: "false", expectExitCode: 1 },
           ],
-        })
+        }),
       );
 
       const buildOut = execFileSync(
         process.execPath,
         [cliPath, "build", specPath, "-o", outPath, "--check"],
-        { encoding: "utf8" }
+        { encoding: "utf8" },
       );
       expect(buildOut).toContain("BUILT:");
 
@@ -73,13 +169,13 @@ describe("forkcast CLI", () => {
           title: "Should fail check",
           initialState: { cwd: "/workspace", env: {}, files: {} },
           steps: [{ command: "false" }],
-        })
+        }),
       );
       expect(() =>
         execFileSync(process.execPath, [cliPath, "build", badSpecPath, "--check"], {
           encoding: "utf8",
           stdio: "pipe",
-        })
+        }),
       ).toThrow();
 
       // Verify import-cast
@@ -87,12 +183,12 @@ describe("forkcast CLI", () => {
       const importedPath = join(dir, "imported.fcast.json");
       writeFileSync(
         rawCastPath,
-        '{"version":2,"width":80,"height":24,"title":"Imp"}\n[0.1,"o","ok\\r\\n"]\n'
+        '{"version":2,"width":80,"height":24,"title":"Imp"}\n[0.1,"o","ok\\r\\n"]\n',
       );
       const impOut = execFileSync(
         process.execPath,
         [cliPath, "import-cast", rawCastPath, "-o", importedPath],
-        { encoding: "utf8" }
+        { encoding: "utf8" },
       );
       expect(impOut).toContain("IMPORTED:");
       expect(validateCast(JSON.parse(readFileSync(importedPath, "utf8"))).ok).toBe(true);
