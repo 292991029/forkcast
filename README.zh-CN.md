@@ -1,6 +1,6 @@
 # ForkCast 使用说明书
 
-[English](./README.md) · 简体中文 · [分支录像指南](./docs/分支录像.md) · [后续开发建议](./docs/ROADMAP.md) · [修复与建议](./修复与建议.md)
+[English](./README.md) · 简体中文 · [在线体验 Studio](https://292991029.github.io/forkcast/) · [分支录像指南](./docs/分支录像.md) · [后续开发建议](./docs/ROADMAP.md) · [修复与建议](./修复与建议.md)
 
 > **像 `asciinema` 一样轻量嵌入静态博客和开源文档，但读者可以在任意一帧暂停并「接管终端」，原地进入一个装好当下文件、目录与环境变量的浏览器端 WebAssembly Bash 沙盒。**
 >

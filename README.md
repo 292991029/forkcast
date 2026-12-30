@@ -1,6 +1,6 @@
 # ForkCast
 
-English · [简体中文](./README.zh-CN.md)
+English · [简体中文](./README.zh-CN.md) · [Live Studio Demo](https://292991029.github.io/forkcast/)
 
 > Lightweight terminal replays that readers can **pause and take over** inside an in-browser WebAssembly Bash sandbox — zero backend, zero `COOP/COEP` headers, zero upfront WASM download.
 
@@ -27,7 +27,7 @@ English · [简体中文](./README.zh-CN.md)
 ## Quick Embed Example
 
 ```html
-<script type="module" src="https://your-site.github.io/forkcast/embed/forkcast-player.js"></script>
+<script type="module" src="https://292991029.github.io/forkcast/embed/forkcast-player.js"></script>
 <fork-cast src="./demos/jq-triage.fcast.json" theme="tokyo-night"></fork-cast>
 ```
 
